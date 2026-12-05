@@ -56,7 +56,7 @@ pattern instead (see `ARCHITECTURE.md` §2).
 - GitHub fetchers + reporter (labels, idempotent comments, dry-run summary) — `src/github/`
 - 35 unit tests across all of the above, `tsc --noEmit` clean, bundles via esbuild.
 
-**Verified against the real world (done, just now):** Ran a smoke test against the actual
+**Verified against the real world :** Ran a smoke test against the actual
 Clef-flash API. It caught two real bugs in our assumptions — Cloudflare wraps every response in
 a `{result, success, errors, messages}` envelope, and a `score` answer's `probabilities` field is
 keyed by stringified index (`"0"`, `"1"`, ...) rather than being a plain array. Both are fixed now,
@@ -101,10 +101,11 @@ testing as a separate phase at the end.
 - [ ] **M3 — Verify Stage 1 against the real Jev API too**, and confirm (or disprove) Cloudflare's
       "schema-compatible with Jev" claim for our shared parser. *(Test: a `smoke:jev` script,
       same pattern as the Clef one.)*
-- [ ] **M4 — Run it as an actual GitHub Action.** Push this repo to GitHub, create a throwaway
-      test repo, wire up `sieve-triage.yml` + `sieve-report.yml` referencing this Action by branch,
-      open a real test issue. *(Test: start in `dry-run: true` so nothing gets mutated, read the
-      Job Summary output, only flip to live mode once that looks right.)*
+- [~] **M4 — Run it as an actual GitHub Action.** Decided to dogfood on this repo (`Lochy2000/SIEVE`)
+      itself rather than a separate throwaway repo — `sieve-triage.yml` + `sieve-report.yml`
+      reference the action locally (`uses: ./`), with `actions/checkout` pinned to `main` so a PR
+      can never get its own code executed. *(Test: first real issue-triggered run already caught
+      a real bug — see Gotchas below — fix is made, rebuild pending push/re-test.)*
 - [ ] **M5 — Verify Stage 2 escalation for real.** Get an OpenAI/OpenRouter key, force an
       escalation (e.g. a fake "security" risk PR), confirm the comment that gets posted is
       actually useful and not garbled. *(Test: same dry-run-first approach as M4.)*
@@ -115,6 +116,20 @@ testing as a separate phase at the end.
       recorded webhook fixtures so tests don't need network access, maybe the duplicate-detection
       feature we noticed `jev-triage` has that we don't. Only worth doing once M3–M6 prove the
       core idea actually works end to end.
+
+---
+
+## Gotchas worth remembering
+
+- **`dist/index.js` must be rebuilt (`npm run build`) every time `src/` changes, and the rebuilt
+  file committed.** GitHub Actions executes `dist/index.js` directly (per `action.yml`'s
+  `main: dist/index.js`) — it never sees `src/` and never rebuilds anything itself. We fixed the
+  Clef response-parsing bug in `src/` after the `npm run smoke:clef` test, reran `tsc`/`vitest`
+  locally (all green), and both of us briefly treated that as "done" — but the committed
+  `dist/index.js` still had the old broken parser bundled in. The first real test issue on
+  `Lochy2000/SIEVE` hit exactly that stale-bundle bug, failing with the same error the smoke test
+  had already fixed once. Lesson: green tests only prove `src/` is correct, not that the shippable
+  artifact matches it — always `npm run build` and check it in before trusting a real Action run.
 
 ---
 

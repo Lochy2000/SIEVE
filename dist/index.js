@@ -37708,10 +37708,24 @@ function emptyDecision2(number, providerName) {
 }
 
 // src/providers/response-parser.ts
-var rawAnswerSchema = external_exports.union([
-  external_exports.object({ choice: external_exports.string(), confidence: external_exports.number(), probabilities: external_exports.record(external_exports.string(), external_exports.number()) }),
-  external_exports.object({ score: external_exports.number(), confidence: external_exports.number(), probabilities: external_exports.array(external_exports.number()) }),
-  external_exports.object({ noul: external_exports.number() })
+var rawAnswerSchema = external_exports.discriminatedUnion("type", [
+  external_exports.object({
+    type: external_exports.literal("choice"),
+    choice: external_exports.string(),
+    confidence: external_exports.number(),
+    probabilities: external_exports.record(external_exports.string(), external_exports.number())
+  }),
+  external_exports.object({
+    type: external_exports.literal("score"),
+    score: external_exports.number(),
+    confidence: external_exports.number(),
+    probabilities: external_exports.record(external_exports.string(), external_exports.number()),
+    legend: external_exports.record(external_exports.string(), external_exports.string()).optional()
+  }),
+  external_exports.object({
+    type: external_exports.literal("noul"),
+    noul: external_exports.number()
+  })
 ]);
 var rawResponseSchema = external_exports.object({
   answers: external_exports.record(external_exports.string(), rawAnswerSchema),
@@ -37725,7 +37739,12 @@ function parseSystemOneResponse(rawBody, questions) {
     if (!rawAnswer) {
       throw new Error(`System One response is missing an answer for question "${questionId}"`);
     }
-    answers[questionId] = toTypedAnswer(questionId, question, rawAnswer);
+    if (rawAnswer.type !== question.type) {
+      throw new Error(
+        `System One answer for "${questionId}" has type "${rawAnswer.type}" but its question declared type "${question.type}"`
+      );
+    }
+    answers[questionId] = toTypedAnswer(rawAnswer);
   }
   return {
     answers,
@@ -37735,17 +37754,15 @@ function parseSystemOneResponse(rawBody, questions) {
     }
   };
 }
-function toTypedAnswer(questionId, question, rawAnswer) {
-  if (question.type === "choice" && "choice" in rawAnswer) {
-    return { type: "choice", choice: rawAnswer.choice, confidence: rawAnswer.confidence, probabilities: rawAnswer.probabilities };
+function toTypedAnswer(rawAnswer) {
+  switch (rawAnswer.type) {
+    case "choice":
+      return { type: "choice", choice: rawAnswer.choice, confidence: rawAnswer.confidence, probabilities: rawAnswer.probabilities };
+    case "score":
+      return { type: "score", score: rawAnswer.score, confidence: rawAnswer.confidence, probabilities: rawAnswer.probabilities };
+    case "noul":
+      return { type: "noul", noul: rawAnswer.noul };
   }
-  if (question.type === "score" && "score" in rawAnswer) {
-    return { type: "score", score: rawAnswer.score, confidence: rawAnswer.confidence, probabilities: rawAnswer.probabilities };
-  }
-  if (question.type === "noul" && "noul" in rawAnswer) {
-    return { type: "noul", noul: rawAnswer.noul };
-  }
-  throw new Error(`System One answer for "${questionId}" does not match its question type "${question.type}"`);
 }
 
 // src/providers/clef.ts
@@ -37781,7 +37798,11 @@ var ClefProvider = class {
     if (!response.ok) {
       throw new Error(`Clef request failed (${response.status}): ${await response.text()}`);
     }
-    return parseSystemOneResponse(await response.json(), request.questions);
+    const payload = await response.json();
+    if (payload.success === false || !payload.result) {
+      throw new Error(`Clef request reported failure: ${JSON.stringify(payload.errors ?? payload)}`);
+    }
+    return parseSystemOneResponse(payload.result, request.questions);
   }
 };
 
