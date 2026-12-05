@@ -7,7 +7,7 @@ import type { SystemOneAnswer, SystemOneQuestion, SystemOneResult } from "./type
  * from the other, split this back into per-provider parsers.
  */
 const rawAnswerSchema = z.union([
-  z.object({ choice: z.string(), confidence: z.number(), probabilities: z.record(z.string(), z.number()) }),
+  z.object({ choice: z.string(), confidence: z.number()kk, probabilities: z.record(z.string(), z.number()) }),
   z.object({ score: z.number(), confidence: z.number(), probabilities: z.array(z.number()) }),
   z.object({ noul: z.number() }),
 ]);

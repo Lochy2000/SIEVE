@@ -9,18 +9,21 @@
     "build": "esbuild src/main.ts --bundle --platform=node --target=node20 --outfile=dist/index.js",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "smoke:clef": "tsx scripts/smoke-test-clef.ts"
   },
   "dependencies": {
     "@actions/core": "^1.11.1",
     "@actions/github": "^6.0.0",
     "minimatch": "^9.0.5",
-    "zod": "^3.23.8",
-    "yaml": "^2.5.1"
+    "yaml": "^2.5.1",
+    "zod": "^3.23.8"
   },
   "devDependencies": {
     "@types/node": "^20.14.9",
+    "dotenv": "^18.0.10",
     "esbuild": "^0.23.1",
+    "tsx": "^4.23.15",
     "typescript": "^5.5.4",
     "vitest": "^2.0.5"
   }
