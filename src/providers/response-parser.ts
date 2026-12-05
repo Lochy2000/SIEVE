@@ -2,14 +2,29 @@ import { z } from "zod";
 import type { SystemOneAnswer, SystemOneQuestion, SystemOneResult } from "./types";
 
 /**
- * Cloudflare advertises Clef/Clef-flash as schema-compatible with TypeSafe's Jev, so both
- * providers' responses are parsed with this one shape. If either vendor's wire format drifts
- * from the other, split this back into per-provider parsers.
+ * Confirmed against a live clef-flash call (2026-12-05): both Clef and Jev return answer objects
+ * shaped like this, including the "type" discriminator. Cloudflare additionally wraps the whole
+ * thing in a `{ result, success, errors, messages }` Workers AI envelope, which callers (clef.ts)
+ * must unwrap before handing the inner object to this parser - Jev does not use that envelope.
  */
-const rawAnswerSchema = z.union([
-  z.object({ choice: z.string(), confidence: z.number()kk, probabilities: z.record(z.string(), z.number()) }),
-  z.object({ score: z.number(), confidence: z.number(), probabilities: z.array(z.number()) }),
-  z.object({ noul: z.number() }),
+const rawAnswerSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("choice"),
+    choice: z.string(),
+    confidence: z.number(),
+    probabilities: z.record(z.string(), z.number()),
+  }),
+  z.object({
+    type: z.literal("score"),
+    score: z.number(),
+    confidence: z.number(),
+    probabilities: z.record(z.string(), z.number()),
+    legend: z.record(z.string(), z.string()).optional(),
+  }),
+  z.object({
+    type: z.literal("noul"),
+    noul: z.number(),
+  }),
 ]);
 
 const rawResponseSchema = z.object({
@@ -29,7 +44,12 @@ export function parseSystemOneResponse(
     if (!rawAnswer) {
       throw new Error(`System One response is missing an answer for question "${questionId}"`);
     }
-    answers[questionId] = toTypedAnswer(questionId, question, rawAnswer);
+    if (rawAnswer.type !== question.type) {
+      throw new Error(
+        `System One answer for "${questionId}" has type "${rawAnswer.type}" but its question declared type "${question.type}"`
+      );
+    }
+    answers[questionId] = toTypedAnswer(rawAnswer);
   }
 
   return {
@@ -41,19 +61,13 @@ export function parseSystemOneResponse(
   };
 }
 
-function toTypedAnswer(
-  questionId: string,
-  question: SystemOneQuestion,
-  rawAnswer: z.infer<typeof rawAnswerSchema>
-): SystemOneAnswer {
-  if (question.type === "choice" && "choice" in rawAnswer) {
-    return { type: "choice", choice: rawAnswer.choice, confidence: rawAnswer.confidence, probabilities: rawAnswer.probabilities };
+function toTypedAnswer(rawAnswer: z.infer<typeof rawAnswerSchema>): SystemOneAnswer {
+  switch (rawAnswer.type) {
+    case "choice":
+      return { type: "choice", choice: rawAnswer.choice, confidence: rawAnswer.confidence, probabilities: rawAnswer.probabilities };
+    case "score":
+      return { type: "score", score: rawAnswer.score, confidence: rawAnswer.confidence, probabilities: rawAnswer.probabilities };
+    case "noul":
+      return { type: "noul", noul: rawAnswer.noul };
   }
-  if (question.type === "score" && "score" in rawAnswer) {
-    return { type: "score", score: rawAnswer.score, confidence: rawAnswer.confidence, probabilities: rawAnswer.probabilities };
-  }
-  if (question.type === "noul" && "noul" in rawAnswer) {
-    return { type: "noul", noul: rawAnswer.noul };
-  }
-  throw new Error(`System One answer for "${questionId}" does not match its question type "${question.type}"`);
 }

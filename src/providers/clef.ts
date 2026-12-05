@@ -51,6 +51,14 @@ export class ClefProvider implements SystemOneProvider {
       throw new Error(`Clef request failed (${response.status}): ${await response.text()}`);
     }
 
-    return parseSystemOneResponse(await response.json(), request.questions);
+    // Workers AI wraps every model response in this envelope, confirmed against a live call
+    // on 2026-12-05; Jev does not use it, which is why this unwrapping lives here and not in
+    // the shared response-parser.
+    const payload = (await response.json()) as { result?: unknown; success?: boolean; errors?: unknown[] };
+    if (payload.success === false || !payload.result) {
+      throw new Error(`Clef request reported failure: ${JSON.stringify(payload.errors ?? payload)}`);
+    }
+
+    return parseSystemOneResponse(payload.result, request.questions);
   }
 }

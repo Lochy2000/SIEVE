@@ -28,9 +28,11 @@ export interface ChoiceAnswer {
 
 export interface ScoreAnswer {
   type: "score";
+  /** A weighted expectation over the level probabilities, so it can be fractional (e.g. 3.325). */
   score: number;
   confidence: number;
-  probabilities: number[];
+  /** Keyed by stringified level index ("0", "1", ...), confirmed against the live Clef-flash API. */
+  probabilities: Record<string, number>;
 }
 
 export interface NoulAnswer {

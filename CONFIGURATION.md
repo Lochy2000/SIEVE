@@ -103,7 +103,7 @@ contents.
 | `system1-provider` | No | `cloudflare` | System One backend (`cloudflare` for Clef, `typesafe` for Jev). Clef-flash is the recommended default — cheaper and far lower latency than Jev; see `ARCHITECTURE.md` §1. |
 | `system1-model` | No | `@cf/cloudflare/clef-flash` | Pinned System One model identifier. |
 | `cloudflare-account-id` | Conditional | — | Required when `system1-provider` is `cloudflare`. |
-| `cloudflare-api-token` | Conditional | — | Cloudflare API token with `Workers AI: Read` permission. |
+| `cloudflare-api-token` | Conditional | — | Cloudflare API token with both `Workers AI - Read` and `Workers AI - Edit` permissions (the dashboard's "Create a Workers AI API Token" template on the Workers AI page sets this up correctly). |
 | `typesafe-api-key` | Conditional | — | Required when `system1-provider` is `typesafe`. |
 | `llm-base-url` | No | `https://api.openai.com/v1` | Any OpenAI-compatible base URL (OpenAI, OpenRouter, Workers AI). |
 | `llm-api-key` | No | — | API key for Stage 2 System Two escalations. |

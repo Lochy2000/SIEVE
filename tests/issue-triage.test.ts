@@ -34,8 +34,8 @@ describe("triageIssue", () => {
       DEFAULT_CONFIG,
       fakeSystem1({
         issue_type: { type: "choice", choice: "bug", confidence: 0.95, probabilities: { bug: 0.95 } },
-        reproducibility: { type: "score", score: 4, confidence: 0.9, probabilities: [0, 0, 0, 0.9, 0.1] },
-        urgency: { type: "score", score: 1, confidence: 0.9, probabilities: [0.9, 0.1, 0, 0, 0] },
+        reproducibility: { type: "score", score: 4, confidence: 0.9, probabilities: { "0": 0, "1": 0, "2": 0, "3": 0.9, "4": 0.1 } },
+        urgency: { type: "score", score: 1, confidence: 0.9, probabilities: { "0": 0.9, "1": 0.1, "2": 0, "3": 0, "4": 0 } },
       })
     );
     expect(decision.labels).toContain("bug");
@@ -48,8 +48,8 @@ describe("triageIssue", () => {
       DEFAULT_CONFIG,
       fakeSystem1({
         issue_type: { type: "choice", choice: "bug", confidence: 0.95, probabilities: { bug: 0.95 } },
-        reproducibility: { type: "score", score: 1, confidence: 0.9, probabilities: [0.9, 0.1, 0, 0, 0] },
-        urgency: { type: "score", score: 1, confidence: 0.9, probabilities: [0.9, 0.1, 0, 0, 0] },
+        reproducibility: { type: "score", score: 1, confidence: 0.9, probabilities: { "0": 0.9, "1": 0.1, "2": 0, "3": 0, "4": 0 } },
+        urgency: { type: "score", score: 1, confidence: 0.9, probabilities: { "0": 0.9, "1": 0.1, "2": 0, "3": 0, "4": 0 } },
       })
     );
     expect(decision.labels).toContain(DEFAULT_CONFIG.issues.needs_info_label);
@@ -59,8 +59,8 @@ describe("triageIssue", () => {
   it("escalates a verified, urgent bug to System Two when a provider is supplied", async () => {
     const system1 = fakeSystem1({
       issue_type: { type: "choice", choice: "bug", confidence: 0.95, probabilities: { bug: 0.95 } },
-      reproducibility: { type: "score", score: 3, confidence: 0.9, probabilities: [0, 0, 0.9, 0.1, 0] },
-      urgency: { type: "score", score: 4, confidence: 0.9, probabilities: [0, 0, 0, 0.9, 0.1] },
+      reproducibility: { type: "score", score: 3, confidence: 0.9, probabilities: { "0": 0, "1": 0, "2": 0.9, "3": 0.1, "4": 0 } },
+      urgency: { type: "score", score: 4, confidence: 0.9, probabilities: { "0": 0, "1": 0, "2": 0, "3": 0.9, "4": 0.1 } },
     });
     const decision = await triageIssue(baseCtx, DEFAULT_CONFIG, system1, fakeSystem2("root cause hypothesis"));
     expect(decision.escalated).toBe(true);
@@ -70,8 +70,8 @@ describe("triageIssue", () => {
   it("does not escalate an urgent verified bug when no System Two provider is configured", async () => {
     const system1 = fakeSystem1({
       issue_type: { type: "choice", choice: "bug", confidence: 0.95, probabilities: { bug: 0.95 } },
-      reproducibility: { type: "score", score: 3, confidence: 0.9, probabilities: [0, 0, 0.9, 0.1, 0] },
-      urgency: { type: "score", score: 4, confidence: 0.9, probabilities: [0, 0, 0, 0.9, 0.1] },
+      reproducibility: { type: "score", score: 3, confidence: 0.9, probabilities: { "0": 0, "1": 0, "2": 0.9, "3": 0.1, "4": 0 } },
+      urgency: { type: "score", score: 4, confidence: 0.9, probabilities: { "0": 0, "1": 0, "2": 0, "3": 0.9, "4": 0.1 } },
     });
     const decision = await triageIssue(baseCtx, DEFAULT_CONFIG, system1);
     expect(decision.escalated).toBe(false);
@@ -80,8 +80,8 @@ describe("triageIssue", () => {
   it("escalates on low confidence even when urgency/reproducibility don't independently warrant it", async () => {
     const system1 = fakeSystem1({
       issue_type: { type: "choice", choice: "question", confidence: 0.5, probabilities: { question: 0.5 } },
-      reproducibility: { type: "score", score: 1, confidence: 0.9, probabilities: [0.9, 0.1, 0, 0, 0] },
-      urgency: { type: "score", score: 1, confidence: 0.9, probabilities: [0.9, 0.1, 0, 0, 0] },
+      reproducibility: { type: "score", score: 1, confidence: 0.9, probabilities: { "0": 0.9, "1": 0.1, "2": 0, "3": 0, "4": 0 } },
+      urgency: { type: "score", score: 1, confidence: 0.9, probabilities: { "0": 0.9, "1": 0.1, "2": 0, "3": 0, "4": 0 } },
     });
     const decision = await triageIssue(baseCtx, DEFAULT_CONFIG, system1, fakeSystem2());
     expect(decision.escalated).toBe(true);
@@ -97,8 +97,8 @@ describe("triageIssue", () => {
       config,
       fakeSystem1({
         issue_type: { type: "choice", choice: "bug", confidence: 0.95, probabilities: { bug: 0.95 } },
-        reproducibility: { type: "score", score: 4, confidence: 0.9, probabilities: [0, 0, 0, 0.9, 0.1] },
-        urgency: { type: "score", score: 1, confidence: 0.9, probabilities: [0.9, 0.1, 0, 0, 0] },
+        reproducibility: { type: "score", score: 4, confidence: 0.9, probabilities: { "0": 0, "1": 0, "2": 0, "3": 0.9, "4": 0.1 } },
+        urgency: { type: "score", score: 1, confidence: 0.9, probabilities: { "0": 0.9, "1": 0.1, "2": 0, "3": 0, "4": 0 } },
         subsystem: { type: "choice", choice: "auth", confidence: 0.88, probabilities: { auth: 0.88 } },
       })
     );
