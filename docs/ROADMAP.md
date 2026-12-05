@@ -1,0 +1,131 @@
+# Sieve — Where We're At & Where We're Going
+
+This is the informal companion to `ARCHITECTURE.md` and `CONFIGURATION.md` (the formal specs).
+Think of it as the project dev log: what Sieve is trying to do, what's actually built and
+verified so far, what's still a guess, and the milestones that'll take us from "prototype that
+works on my machine" to "thing other people can install on their repo."
+
+---
+
+## The goal, in plain terms
+
+GitHub bots that triage issues/PRs with an LLM are everywhere now, but most of them call the LLM
+on *every single event* — every issue opened, every PR pushed. That's slow and burns tokens on
+things a much cheaper model could handle: "is this a bug or a question," "does this PR touch
+something risky," "did this person even fill in the template."
+
+Sieve's bet: run a **fast, cheap, typed "System One" decision model** first (Cloudflare's
+Clef-flash, or TypeSafe's Jev) on every event, and only wake up an actual LLM ("System Two") for
+the minority of cases that are genuinely ambiguous, high-risk, or high-urgency. Most events never
+touch an LLM at all. It's a GitHub Action, not a hosted service — drop two workflow files in a
+repo and it runs.
+
+Whether this is *useful enough* to be worth using over existing LLM-triage bots is still an open
+question — see "Honest open questions" at the bottom.
+
+---
+
+## Requirements to actually run/test this
+
+- **Node 20+** and npm (what we're building with).
+- **A Cloudflare account** with Workers AI access, for the default System One provider (Clef-flash).
+  You already have this set up — see `.env.example` for the two values it needs.
+- *Optional:* a **TypeSafe AI** account/API key if you want to test the Jev provider instead of
+  or alongside Clef-flash.
+- *Optional:* an **OpenAI-compatible API key** (OpenAI, OpenRouter, etc.) to test Stage 2
+  escalation — this is the only part of the pipeline that costs real LLM money.
+- Eventually, **a real (or throwaway) GitHub repo** to install the Action on and test against
+  real issues/PRs.
+
+---
+
+## What's actually built and verified so far
+
+**Research & design (done):** Confirmed Clef/Clef-flash (Cloudflare) and Jev (TypeSafe) are real,
+recently-shipped products — not vaporware. Found that GitHub started blocking `pull_request_target`
+by default on public repos as of 2026-12-02, which would've broken Sieve's original PR-triage
+design, so we redesigned around the standard `pull_request` + `workflow_run` + artifact-handoff
+pattern instead (see `ARCHITECTURE.md` §2).
+
+**Core pipeline code (done, unit-tested, not yet run as a real Action):**
+- Stage 0 preflight rules (trusted authors, sensitive paths, oversized diffs) — `src/preflight.ts`
+- Config loading + validation against `.github/sieve.yml` — `src/config.ts`
+- Stage 1 providers for both Clef and Jev, sharing one response parser — `src/providers/`
+- Stage 2 OpenAI-compatible escalation client — `src/providers/openai-compat.ts`
+- Issue and PR triage pipelines (the actual decision logic + escalation rules) — `src/pipelines/`
+- GitHub fetchers + reporter (labels, idempotent comments, dry-run summary) — `src/github/`
+- 35 unit tests across all of the above, `tsc --noEmit` clean, bundles via esbuild.
+
+**Verified against the real world (done, just now):** Ran a smoke test against the actual
+Clef-flash API. It caught two real bugs in our assumptions — Cloudflare wraps every response in
+a `{result, success, errors, messages}` envelope, and a `score` answer's `probabilities` field is
+keyed by stringified index (`"0"`, `"1"`, ...) rather than being a plain array. Both are fixed now,
+and a second live run confirmed the parser handles real responses correctly.
+
+**Not done / not verified yet:**
+- The Jev (TypeSafe) provider has never been called against the real API — only Clef-flash has.
+- Stage 2 (the actual LLM escalation call) has never been tested against a real provider.
+- The Action has never run *as a GitHub Action* — no workflow files have been tested on a real
+  repo, so the `pull_request` + `workflow_run` artifact handoff is unverified in practice, not
+  just in theory.
+- No git remote / GitHub repo exists for this code yet (local git repo only).
+
+---
+
+## Useful links (things we actually read while building this)
+
+- [Cloudflare Workers AI — clef-flash model docs](https://developers.cloudflare.com/workers-ai/models/clef-flash/)
+- [Cloudflare blog — Introducing Clef](https://blog.cloudflare.com/clef-decision-models)
+- [Cloudflare Workers AI — REST API quickstart](https://developers.cloudflare.com/workers-ai/get-started/rest-api/) (this is where the "Create a Workers AI API Token" flow lives)
+- [TypeSafe AI — Jev quickstart](https://docs.typesafe.ai/introduction/quickstart)
+- [GitHub changelog — `pull_request_target` blocked by default (2026-12-02)](https://blog.github.com/changelog/2026-12-02-github-actions-will-block-pull-request-target-by-default-in-affected-public-repo/)
+- [GitHub docs — security hardening for GitHub Actions](https://docs.github.com/en/actions/security-for-github-actions/security-guides/security-hardening-for-github-actions)
+- [`actions/upload-artifact`](https://github.com/actions/upload-artifact) / [`actions/download-artifact`](https://github.com/actions/download-artifact) — the two actions our workflow-handoff pattern depends on
+- [`actions/toolkit`](https://github.com/actions/toolkit) — source for `@actions/core` and `@actions/github`, useful when an input/output behaves unexpectedly
+- [Zod docs](https://zod.dev) — what validates both `sieve.yml` config and the raw API responses
+- [Vitest docs](https://vitest.dev) / [esbuild docs](https://esbuild.github.io) — our test runner and bundler
+
+---
+
+## Milestones
+
+Rough checklist, roughly in order. Each one bakes in its own testing step rather than leaving
+testing as a separate phase at the end.
+
+- [x] **M0 — Validate the idea.** Confirm the underlying tech is real, catch outdated assumptions
+      before writing code. *(Test: research, cross-checked against live docs — done.)*
+- [x] **M1 — Build the core pipeline.** Stage 0/1/2 logic, config, providers, pipelines, GitHub
+      I/O. *(Test: 35 unit tests + typecheck + build, all offline/mocked — done.)*
+- [x] **M2 — Verify Stage 1 against the real Clef-flash API.** *(Test: `npm run smoke:clef`,
+      fixed two real bugs it found — done.)*
+- [ ] **M3 — Verify Stage 1 against the real Jev API too**, and confirm (or disprove) Cloudflare's
+      "schema-compatible with Jev" claim for our shared parser. *(Test: a `smoke:jev` script,
+      same pattern as the Clef one.)*
+- [ ] **M4 — Run it as an actual GitHub Action.** Push this repo to GitHub, create a throwaway
+      test repo, wire up `sieve-triage.yml` + `sieve-report.yml` referencing this Action by branch,
+      open a real test issue. *(Test: start in `dry-run: true` so nothing gets mutated, read the
+      Job Summary output, only flip to live mode once that looks right.)*
+- [ ] **M5 — Verify Stage 2 escalation for real.** Get an OpenAI/OpenRouter key, force an
+      escalation (e.g. a fake "security" risk PR), confirm the comment that gets posted is
+      actually useful and not garbled. *(Test: same dry-run-first approach as M4.)*
+- [ ] **M6 — Try it on a PR from a fork**, since that's the whole reason for the two-workflow
+      split. A PR from your own branch in the same repo won't exercise the untrusted-fork path.
+      *(Test: open a PR from a fork of the test repo, confirm labels/comments still land.)*
+- [ ] **M7 — Polish for other people to actually use.** README, a real `CONTRIBUTING.md`,
+      recorded webhook fixtures so tests don't need network access, maybe the duplicate-detection
+      feature we noticed `jev-triage` has that we don't. Only worth doing once M3–M6 prove the
+      core idea actually works end to end.
+
+---
+
+## Honest open questions
+
+- Is the Stage 1 → Stage 2 cascade actually *better* than just always calling a cheap LLM
+  directly (e.g. `gpt-4o-mini` on everything)? We haven't measured cost or quality against that
+  baseline — worth doing once M4/M5 are done and we have real numbers.
+- `jev-triage` and `cachix/jev-action` (see `ARCHITECTURE.md` competitive landscape notes) cover
+  some of the same ground already. Sieve's main differentiator is the LLM escalation stage and
+  the zero-hosting Action-only distribution — that's only a real advantage if M4–M6 prove it
+  works smoothly in practice.
+- We still haven't load-tested what happens on a genuinely huge PR (thousands of files) against
+  the preflight diff-size guard — the logic exists but hasn't seen a real large diff yet.

@@ -1,0 +1,37 @@
+name: Sieve Report
+
+on:
+  workflow_run:
+    workflows: ["Sieve Triage"]
+    types: [completed]
+
+permissions:
+  issues: write
+  pull-requests: write
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    if: github.event.workflow_run.conclusion == 'success'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Download decision artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: sieve-decision
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Apply Sieve decision
+        uses: ./
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          mode: report
+          decision-file: decision.json
+          # First real test run: leave this "true" so we only see what Sieve WOULD do (via the
+          # Job Summary) before trusting it to actually post comments/labels. Flip to "false"
+          # once a dry run looks right.
+          dry-run: "true"

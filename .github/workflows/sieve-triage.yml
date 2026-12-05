@@ -1,0 +1,41 @@
+name: Sieve Triage
+
+# Dogfooding: this repo tests Sieve on its own issues/PRs, so the action is referenced locally
+# ("uses: ./") instead of a published "owner/sieve@version" reference.
+
+on:
+  issues:
+    types: [opened, edited]
+  pull_request:
+    types: [opened, synchronize, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  triage:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'issues' || github.event.pull_request.draft == false
+    steps:
+      # Pinned to main explicitly - NOT the default pull_request merge ref - so this job only
+      # ever runs Sieve's own trusted code, never whatever a PR branch changed dist/index.js to.
+      # This is the one checkout the two-workflow pattern allows: it must never be the PR head.
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Run Sieve Triage Gate
+        id: sieve
+        uses: ./
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          system1-provider: cloudflare
+          cloudflare-account-id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          output-mode: artifact
+
+      - name: Upload decision artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sieve-decision
+          path: decision.json
