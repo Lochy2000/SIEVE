@@ -1,0 +1,67 @@
+name: "Sieve"
+description: "A two-stage System One -> System Two AI triage gate for GitHub Issues and Pull Requests."
+author: "your-org"
+
+inputs:
+  github-token:
+    description: "Token used to call the GitHub API. Needs issues:write and pull-requests:write in mode: report."
+    required: true
+    default: ${{ github.token }}
+  mode:
+    description: "'triage' runs Stage 0-2 and produces a decision; 'report' applies a previously produced decision."
+    required: false
+    default: "triage"
+  output-mode:
+    description: "'direct' applies labels/comments immediately; 'artifact' writes decision-file instead."
+    required: false
+    default: "direct"
+  decision-file:
+    description: "Path to the decision JSON file. Written in mode:triage + output-mode:artifact; read in mode:report."
+    required: false
+    default: "decision.json"
+  config-path:
+    description: "Path to the sieve.yml configuration file on the repository's default branch."
+    required: false
+    default: ".github/sieve.yml"
+  system1-provider:
+    description: "System One backend: 'cloudflare' for Clef/Clef-flash, or 'typesafe' for Jev."
+    required: false
+    default: "cloudflare"
+  system1-model:
+    description: "Pinned System One model identifier."
+    required: false
+    default: "@cf/cloudflare/clef-flash"
+  cloudflare-account-id:
+    description: "Cloudflare account ID. Required when system1-provider is 'cloudflare'."
+    required: false
+  cloudflare-api-token:
+    description: "Cloudflare API token with Workers AI read permission. Required when system1-provider is 'cloudflare'."
+    required: false
+  typesafe-api-key:
+    description: "TypeSafe AI API key. Required when system1-provider is 'typesafe'."
+    required: false
+  llm-base-url:
+    description: "Any OpenAI-compatible base URL for Stage 2 escalation."
+    required: false
+    default: "https://api.openai.com/v1"
+  llm-api-key:
+    description: "API key for Stage 2 System Two escalations. Leave unset to disable escalation."
+    required: false
+  llm-model:
+    description: "Model ID used when Stage 2 escalation triggers."
+    required: false
+    default: "gpt-4o-mini"
+  dry-run:
+    description: "If 'true', logs decisions to the job summary without mutating issues, PRs, or labels."
+    required: false
+    default: "false"
+
+outputs:
+  escalated:
+    description: "'true' if the event was escalated to the Stage 2 LLM."
+  risk-level:
+    description: "The risk_level/issue_type decision for pull requests, when applicable."
+
+runs:
+  using: "node20"
+  main: "dist/index.js"

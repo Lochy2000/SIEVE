@@ -1,0 +1,153 @@
+import type { SieveConfig } from "../config";
+import type { Decision } from "../decision";
+import { runPreflight, type PreflightInput } from "../preflight";
+import type { SystemOneProvider, SystemOneQuestion, SystemTwoProvider } from "../providers/types";
+
+export interface PullRequestContext {
+  number: number;
+  title: string;
+  body: string;
+  authorLogin: string;
+  changedFilePaths: string[];
+  diffLineCount: number;
+  /** Already truncated to fit the configured Stage 1 token budget. */
+  truncatedDiff: string;
+}
+
+export function buildPullRequestSchema(config: SieveConfig): Record<string, SystemOneQuestion> {
+  const questions: Record<string, SystemOneQuestion> = {
+    risk_level: {
+      type: "choice",
+      instructions: "Classify the risk level of this pull request's changes.",
+      criteria: {
+        trivial: "Typos, formatting, comments, or other no-behavior-change edits",
+        localized: "Behavior change confined to one component with low blast radius",
+        architectural: "Changes cross-cutting structure, public APIs, or core abstractions",
+        security: "Touches auth, permissions, secrets handling, or input validation",
+      },
+    },
+    is_low_effort: {
+      type: "noul",
+      instructions: "Is this PR a low-effort or low-quality submission (empty description, typo-farming, unreviewed bulk dump)?",
+    },
+    missing_tests: {
+      type: "noul",
+      instructions: "Do the logic changes in this diff lack corresponding test updates?",
+    },
+  };
+
+  if (config.subsystems.length > 0) {
+    questions.subsystem = {
+      type: "choice",
+      instructions: "Which subsystem does this pull request primarily touch?",
+      criteria: Object.fromEntries(config.subsystems.map((s) => [s.name, s.description])),
+    };
+  }
+
+  return questions;
+}
+
+export async function triagePullRequest(
+  ctx: PullRequestContext,
+  config: SieveConfig,
+  system1: SystemOneProvider,
+  system2?: SystemTwoProvider
+): Promise<Decision> {
+  if (!config.pull_requests.enabled) {
+    return emptyDecision(ctx.number, system1.name);
+  }
+
+  const preflightInput: PreflightInput = {
+    authorLogin: ctx.authorLogin,
+    changedFilePaths: ctx.changedFilePaths,
+    diffLineCount: ctx.diffLineCount,
+  };
+  const preflight = runPreflight(preflightInput, config);
+
+  const labels: string[] = [...preflight.labels];
+  const confidence: Record<string, number> = {};
+  let commentBody: string | undefined;
+  let escalated = false;
+
+  const questions = buildPullRequestSchema(config);
+  const state = [
+    `<untrusted_pr_title>${ctx.title}</untrusted_pr_title>`,
+    `<untrusted_pr_body>${ctx.body}</untrusted_pr_body>`,
+    `<untrusted_pr_diff>${ctx.truncatedDiff}</untrusted_pr_diff>`,
+  ].join("\n");
+
+  const start = Date.now();
+  const result = await system1.evaluate({ state, questions });
+  const latencyMs = Date.now() - start;
+
+  const riskLevel = result.answers.risk_level;
+  if (riskLevel?.type === "choice") {
+    confidence.risk_level = riskLevel.confidence;
+  }
+
+  const isLowEffort = result.answers.is_low_effort;
+  // Trusted authors (bots like dependabot/renovate) bypass the low-effort/spam check entirely.
+  if (!preflight.isTrustedAuthor && config.pull_requests.flag_low_effort && isLowEffort?.type === "noul") {
+    confidence.is_low_effort = isLowEffort.noul;
+    if (isLowEffort.noul >= config.thresholds.min_confidence) {
+      labels.push(config.pull_requests.low_effort_label);
+    }
+  }
+
+  const missingTests = result.answers.missing_tests;
+  if (config.pull_requests.flag_missing_tests && missingTests?.type === "noul") {
+    confidence.missing_tests = missingTests.noul;
+    if (missingTests.noul >= config.thresholds.min_confidence) {
+      labels.push(config.pull_requests.missing_tests_label);
+    }
+  }
+
+  const subsystem = result.answers.subsystem;
+  if (subsystem?.type === "choice") {
+    confidence.subsystem = subsystem.confidence;
+    const match = config.subsystems.find((s) => s.name === subsystem.choice);
+    if (match) labels.push(match.label);
+  }
+
+  const highRisk =
+    riskLevel?.type === "choice" &&
+    config.pull_requests.escalate_risk_levels.includes(riskLevel.choice) &&
+    riskLevel.confidence >= config.thresholds.min_confidence;
+  const lowConfidence = Object.values(confidence).some((value) => value < config.thresholds.escalate_below_confidence);
+
+  if (system2 && config.escalation.enabled && !preflight.isOversized && (highRisk || lowConfidence || preflight.touchesSensitivePath)) {
+    escalated = true;
+    const review = await system2.complete({
+      systemPrompt:
+        "You are a senior engineer performing a deep risk review of a pull request diff that a " +
+        "fast classifier flagged as high-risk, low-confidence, or touching a sensitive path. " +
+        "Identify concrete risks and call out anything that needs a human maintainer's attention.",
+      userContent: state,
+    });
+    if (config.escalation.post_review_comment) {
+      commentBody = ["**Sieve deep review (System Two):**", review.content].join("\n");
+    }
+  }
+
+  return {
+    targetType: "pull_request",
+    number: ctx.number,
+    labels,
+    commentBody,
+    classification: riskLevel?.type === "choice" ? riskLevel.choice : undefined,
+    escalated,
+    confidence,
+    telemetry: { provider: system1.name, model: system1.name, latencyMs },
+  };
+}
+
+function emptyDecision(number: number, providerName: string): Decision {
+  return {
+    targetType: "pull_request",
+    number,
+    labels: [],
+    escalated: false,
+    confidence: {},
+    telemetry: { provider: providerName, model: providerName, latencyMs: 0 },
+  };
+}
