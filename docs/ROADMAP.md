@@ -34,8 +34,8 @@ question — see "Honest open questions" at the bottom.
   or alongside Clef-flash.
 - *Optional:* an **OpenAI-compatible API key** (OpenAI, OpenRouter, etc.) to test Stage 2
   escalation — this is the only part of the pipeline that costs real LLM money.
-- Eventually, **a real (or throwaway) GitHub repo** to install the Action on and test against
-  real issues/PRs.
+- **A real GitHub repo** to install the Action on and test against real issues/PRs — we're using
+  this repo itself (`Lochy2000/SIEVE`) rather than a separate throwaway one.
 
 ---
 
@@ -47,7 +47,7 @@ by default on public repos as of 2026-12-02, which would've broken Sieve's origi
 design, so we redesigned around the standard `pull_request` + `workflow_run` + artifact-handoff
 pattern instead (see `ARCHITECTURE.md` §2).
 
-**Core pipeline code (done, unit-tested, not yet run as a real Action):**
+**Core pipeline code (done, unit-tested, and now confirmed running as a real Action for issues):**
 - Stage 0 preflight rules (trusted authors, sensitive paths, oversized diffs) — `src/preflight.ts`
 - Config loading + validation against `.github/sieve.yml` — `src/config.ts`
 - Stage 1 providers for both Clef and Jev, sharing one response parser — `src/providers/`
@@ -65,10 +65,11 @@ and a second live run confirmed the parser handles real responses correctly.
 **Not done / not verified yet:**
 - The Jev (TypeSafe) provider has never been called against the real API — only Clef-flash has.
 - Stage 2 (the actual LLM escalation call) has never been tested against a real provider.
-- The Action has never run *as a GitHub Action* — no workflow files have been tested on a real
-  repo, so the `pull_request` + `workflow_run` artifact handoff is unverified in practice, not
-  just in theory.
-- No git remote / GitHub repo exists for this code yet (local git repo only).
+- Only the `issues` path has run as a real Action, and only in `dry-run`. The `pull_request` side
+  of the `pull_request` + `workflow_run` artifact handoff is still completely unverified, and
+  nothing has actually posted a live label/comment yet.
+- Nothing has been tested from an actual fork PR — the specific threat model the two-workflow
+  split exists for.
 
 ---
 
@@ -101,11 +102,19 @@ testing as a separate phase at the end.
 - [ ] **M3 — Verify Stage 1 against the real Jev API too**, and confirm (or disprove) Cloudflare's
       "schema-compatible with Jev" claim for our shared parser. *(Test: a `smoke:jev` script,
       same pattern as the Clef one.)*
-- [~] **M4 — Run it as an actual GitHub Action.** Decided to dogfood on this repo (`Lochy2000/SIEVE`)
-      itself rather than a separate throwaway repo — `sieve-triage.yml` + `sieve-report.yml`
-      reference the action locally (`uses: ./`), with `actions/checkout` pinned to `main` so a PR
-      can never get its own code executed. *(Test: first real issue-triggered run already caught
-      a real bug — see Gotchas below — fix is made, rebuild pending push/re-test.)*
+- [x] **M4 — Run it as an actual GitHub Action (issues path).** Dogfooding on this repo
+      (`Lochy2000/SIEVE`) itself rather than a separate throwaway repo — `sieve-triage.yml` +
+      `sieve-report.yml` reference the action locally (`uses: ./`), with `actions/checkout` pinned
+      to `main` so a PR can never get its own code executed. *(Test: real issue (#1) triggered
+      Sieve Triage → artifact → Sieve Report end to end. First attempt hit the stale-`dist/`
+      gotcha above; after rebuilding, a second real run succeeded — correctly classified as `bug`,
+      flagged low reproducibility, attached the needs-repro comment, and (correctly) didn't
+      escalate since confidence was high enough. Still dry-run only, and PRs haven't been tested
+      yet — see below.)*
+- [ ] **M4b — Flip dry-run off and test the PR path.** So far only issues + dry-run have been
+      proven. Still need: (1) set `dry-run: "false"` on `sieve-report.yml` and confirm the label
+      and comment actually land on the issue for real, (2) open a test PR (same-repo, not a fork
+      yet) to exercise `pr-triage.ts` and the preflight rules for the first time.
 - [ ] **M5 — Verify Stage 2 escalation for real.** Get an OpenAI/OpenRouter key, force an
       escalation (e.g. a fake "security" risk PR), confirm the comment that gets posted is
       actually useful and not garbled. *(Test: same dry-run-first approach as M4.)*
@@ -119,7 +128,7 @@ testing as a separate phase at the end.
 
 ---
 
-## Gotchas worth remembering
+## worth remembering
 
 - **`dist/index.js` must be rebuilt (`npm run build`) every time `src/` changes, and the rebuilt
   file committed.** GitHub Actions executes `dist/index.js` directly (per `action.yml`'s
