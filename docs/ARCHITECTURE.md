@@ -6,6 +6,7 @@ Instead of running an expensive, slow Large Language Model (LLM) on every reposi
 
 ---
 
+
 ## 1. Core Pipeline Architecture
 
 Every triggered webhook event passes through three sequential stages:
