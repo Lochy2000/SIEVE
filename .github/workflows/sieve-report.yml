@@ -31,7 +31,7 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           mode: report
           decision-file: decision.json
-          # First real test run: leave this "true" so we only see what Sieve WOULD do (via the
-          # Job Summary) before trusting it to actually post comments/labels. Flip to "false"
-          # once a dry run looks right.
-          dry-run: "true"
+          # Dry run on issue #1 already confirmed correct behaviour (bug + needs-repro, no
+          # escalation) via the Job Summary, so this is now live: it will actually post the
+          # label/comment instead of just summarizing them.
+          dry-run: "false"
