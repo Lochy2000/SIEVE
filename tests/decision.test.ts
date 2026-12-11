@@ -20,6 +20,7 @@ const sampleDecision: Decision = {
   labels: ["area: auth"],
   commentBody: "hello",
   classification: "security",
+  botSummary: "This PR touches auth code and was flagged as security risk.",
   escalated: true,
   confidence: { risk_level: 0.9 },
   telemetry: { provider: "cloudflare-clef", model: "clef-flash", latencyMs: 39 },
@@ -50,6 +51,13 @@ describe("decision file round-trip", () => {
     const raw = JSON.stringify({ ...sampleDecision, targetType: "<script>evil()</script>" });
     await writeFileRaw(path, raw);
     await expect(readDecisionFile(path)).rejects.toThrow(/invalid targetType/);
+  });
+
+  it("rejects a decision file with a non-string botSummary", async () => {
+    const path = join(dir, "bad.json");
+    const raw = JSON.stringify({ ...sampleDecision, botSummary: { not: "a string" } });
+    await writeFileRaw(path, raw);
+    await expect(readDecisionFile(path)).rejects.toThrow(/invalid botSummary/);
   });
 });
 

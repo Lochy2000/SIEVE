@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "smoke:clef": "tsx scripts/smoke-test-clef.ts"
+    "smoke:clef": "tsx scripts/smoke-test-clef.ts",
+    "smoke:bot": "tsx scripts/smoke-test-bot.ts"
   },
   "dependencies": {
     "@actions/core": "^1.11.1",

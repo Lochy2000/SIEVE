@@ -61,6 +61,16 @@ const EscalationConfigSchema = z
   })
   .default({});
 
+const CommentBotConfigSchema = z
+  .object({
+    // Cheap enough (~1 Neuron/call on the default model) to run on every triage, not just
+    // escalations - see docs/ROADMAP.md M8. Uses the same Cloudflare credentials as system1
+    // when system1-provider is "cloudflare"; falls back to a templated summary if unset/unreachable.
+    enabled: z.boolean().default(true),
+    model: z.string().default("@cf/ibm-granite/granite-4.0-h-micro"),
+  })
+  .default({});
+
 export const SieveConfigSchema = z.object({
   version: z.literal(1).default(1),
   subsystems: z.array(SubsystemSchema).default([]),
@@ -69,6 +79,7 @@ export const SieveConfigSchema = z.object({
   issues: IssuesConfigSchema,
   pull_requests: PullRequestsConfigSchema,
   escalation: EscalationConfigSchema,
+  comment_bot: CommentBotConfigSchema,
 });
 
 export type SieveConfig = z.infer<typeof SieveConfigSchema>;

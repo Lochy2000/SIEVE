@@ -31668,6 +31668,31 @@ var require_brace_expansion = __commonJS({
 var core2 = __toESM(require_core());
 var github = __toESM(require_github());
 
+// src/comment-bot.ts
+var SYSTEM_PROMPT = `You write the one-paragraph summary at the top of an automated PR/issue triage comment on GitHub. You're given a JSON object describing what a fast classifier already decided (risk level or issue type, confidence scores, which labels got applied). Write 2-3 short sentences a developer would actually want to read before opening the diff. Say what matters and why (e.g. what's missing, what's risky), not a readout of the JSON - never write phrases like "confidence score of" or "indicating". No preamble, no markdown headers, no restating the raw numbers verbatim (the exact numbers are shown elsewhere in the comment already).`;
+async function summarizeDecision(decision, bot) {
+  try {
+    const result = await bot.complete({
+      systemPrompt: SYSTEM_PROMPT,
+      userContent: JSON.stringify({
+        targetType: decision.targetType,
+        classification: decision.classification,
+        labels: decision.labels,
+        confidence: decision.confidence
+      })
+    });
+    const content = result.content.trim();
+    return content.length > 0 ? content : fallbackSummary(decision);
+  } catch {
+    return fallbackSummary(decision);
+  }
+}
+function fallbackSummary(decision) {
+  const classification = decision.classification ?? "unclassified";
+  const labels = decision.labels.length > 0 ? decision.labels.join(", ") : "none";
+  return `Classified as **${classification}**. Labels applied: ${labels}.`;
+}
+
 // node_modules/zod/v3/external.js
 var external_exports = {};
 __export(external_exports, {
@@ -35750,6 +35775,13 @@ var EscalationConfigSchema = external_exports.object({
   post_review_comment: external_exports.boolean().default(true),
   include_telemetry_footer: external_exports.boolean().default(true)
 }).default({});
+var CommentBotConfigSchema = external_exports.object({
+  // Cheap enough (~1 Neuron/call on the default model) to run on every triage, not just
+  // escalations - see docs/ROADMAP.md M8. Uses the same Cloudflare credentials as system1
+  // when system1-provider is "cloudflare"; falls back to a templated summary if unset/unreachable.
+  enabled: external_exports.boolean().default(true),
+  model: external_exports.string().default("@cf/ibm-granite/granite-4.0-h-micro")
+}).default({});
 var SieveConfigSchema = external_exports.object({
   version: external_exports.literal(1).default(1),
   subsystems: external_exports.array(SubsystemSchema).default([]),
@@ -35757,7 +35789,8 @@ var SieveConfigSchema = external_exports.object({
   thresholds: ThresholdsSchema,
   issues: IssuesConfigSchema,
   pull_requests: PullRequestsConfigSchema,
-  escalation: EscalationConfigSchema
+  escalation: EscalationConfigSchema,
+  comment_bot: CommentBotConfigSchema
 });
 var DEFAULT_CONFIG = SieveConfigSchema.parse({});
 async function loadConfig(source, path2) {
@@ -35799,6 +35832,9 @@ function validateDecision(value) {
   if (candidate.classification !== void 0 && typeof candidate.classification !== "string") {
     throw new Error("Decision file has an invalid classification");
   }
+  if (candidate.botSummary !== void 0 && typeof candidate.botSummary !== "string") {
+    throw new Error("Decision file has an invalid botSummary");
+  }
   if (typeof candidate.escalated !== "boolean") {
     throw new Error("Decision file has an invalid escalated flag");
   }
@@ -35808,6 +35844,7 @@ function validateDecision(value) {
     labels: candidate.labels,
     commentBody: candidate.commentBody,
     classification: candidate.classification,
+    botSummary: candidate.botSummary,
     escalated: candidate.escalated,
     confidence: candidate.confidence ?? {},
     telemetry: candidate.telemetry ?? { provider: "unknown", model: "unknown", latencyMs: 0 }
@@ -35877,21 +35914,60 @@ ${file.patch ?? "(binary or too large for a patch)"}`).join("\n");
 
 // src/github/reporter.ts
 var core = __toESM(require_core());
+
+// src/comment-template.ts
+var HEADER = "\u{1F50D} **Sieve**";
+function buildComment(decision, config) {
+  const parts = [HEADER];
+  if (decision.botSummary) {
+    parts.push(decision.botSummary);
+  }
+  if (decision.commentBody) {
+    parts.push(decision.commentBody);
+  }
+  parts.push(buildDetailsSection(decision));
+  if (config.escalation.include_telemetry_footer) {
+    parts.push(buildTelemetryFooter(decision));
+  }
+  return parts.join("\n\n");
+}
+function buildDetailsSection(decision) {
+  const confidenceRows = Object.entries(decision.confidence).map(([key, value]) => `| ${key} | ${value.toFixed(2)} |`).join("\n");
+  const lines = [
+    "<details>",
+    "<summary>Decision details</summary>",
+    "",
+    `**Classification:** ${decision.classification ?? "n/a"}`,
+    `**Labels applied:** ${decision.labels.join(", ") || "(none)"}`
+  ];
+  if (confidenceRows.length > 0) {
+    lines.push("", "| Check | Confidence |", "| --- | --- |", confidenceRows);
+  }
+  lines.push("", "</details>");
+  return lines.join("\n");
+}
+function buildTelemetryFooter(decision) {
+  const confidenceValues = Object.values(decision.confidence);
+  const minConfidence = confidenceValues.length > 0 ? Math.min(...confidenceValues).toFixed(2) : "n/a";
+  return `---
+<sub>Triaged by **Sieve** (\`${decision.telemetry.model}\`) in ${decision.telemetry.latencyMs}ms \xB7 Confidence: \`${minConfidence}\` \xB7 Escalated to LLM: **${decision.escalated ? "Yes" : "No"}**</sub>`;
+}
+
+// src/github/reporter.ts
 var COMMENT_MARKER = "<!-- sieve-triage -->";
+var PLACEHOLDER_BODY = "\u{1F50D} **Sieve** is triaging this now \u2014 results will appear here shortly.";
+async function postPlaceholderComment(octokit, owner, repo, issueNumber) {
+  await upsertComment(octokit, owner, repo, issueNumber, PLACEHOLDER_BODY);
+}
 async function applyDecision(octokit, owner, repo, decision, config, dryRun) {
   if (dryRun) {
-    await writeDryRunSummary(decision);
+    await writeDryRunSummary(decision, config);
     return;
   }
   if (decision.labels.length > 0) {
     await octokit.rest.issues.addLabels({ owner, repo, issue_number: decision.number, labels: decision.labels });
   }
-  if (decision.commentBody) {
-    const body = config.escalation.include_telemetry_footer ? `${decision.commentBody}
-
-${buildTelemetryFooter(decision)}` : decision.commentBody;
-    await upsertComment(octokit, owner, repo, decision.number, body);
-  }
+  await upsertComment(octokit, owner, repo, decision.number, buildComment(decision, config));
 }
 async function upsertComment(octokit, owner, repo, issueNumber, body) {
   const fullBody = `${body}
@@ -35905,13 +35981,7 @@ ${COMMENT_MARKER}`;
     await octokit.rest.issues.createComment({ owner, repo, issue_number: issueNumber, body: fullBody });
   }
 }
-function buildTelemetryFooter(decision) {
-  const confidenceValues = Object.values(decision.confidence);
-  const minConfidence = confidenceValues.length > 0 ? Math.min(...confidenceValues).toFixed(2) : "n/a";
-  return `---
-<sub>Triaged by **Sieve** (\`${decision.telemetry.model}\`) in ${decision.telemetry.latencyMs}ms \xB7 Confidence: \`${minConfidence}\` \xB7 Escalated to LLM: **${decision.escalated ? "Yes" : "No"}**</sub>`;
-}
-async function writeDryRunSummary(decision) {
+async function writeDryRunSummary(decision, config) {
   core.summary.addHeading("Sieve Dry Run", 2).addTable([
     [{ data: "Field", header: true }, { data: "Value", header: true }],
     ["Target", `${decision.targetType} #${decision.number}`],
@@ -35919,10 +35989,7 @@ async function writeDryRunSummary(decision) {
     ["Escalated to LLM", String(decision.escalated)],
     ["Provider", decision.telemetry.provider],
     ["Latency (ms)", String(decision.telemetry.latencyMs)]
-  ]);
-  if (decision.commentBody) {
-    core.summary.addDetails("Comment body", decision.commentBody);
-  }
+  ]).addDetails("Comment that would be posted", buildComment(decision, config));
   await core.summary.write();
 }
 
@@ -37882,9 +37949,21 @@ async function run() {
   const mode = core2.getInput("mode") || "triage";
   if (mode === "report") {
     await runReportMode();
+  } else if (mode === "placeholder") {
+    await runPlaceholderMode();
   } else {
     await runTriageMode();
   }
+}
+async function runPlaceholderMode() {
+  const githubToken = core2.getInput("github-token", { required: true });
+  const octokit = github.getOctokit(githubToken);
+  const { owner, repo } = github.context.repo;
+  const number = github.context.payload.issue?.number ?? github.context.payload.pull_request?.number;
+  if (number === void 0) {
+    throw new Error("No issue or pull request number found on the event payload");
+  }
+  await postPlaceholderComment(octokit, owner, repo, number);
 }
 async function runReportMode() {
   const decisionFile = core2.getInput("decision-file") || "decision.json";
@@ -37926,6 +38005,12 @@ async function runTriageMode() {
   } else {
     throw new Error(`Unsupported event: ${github.context.eventName}`);
   }
+  if (config.comment_bot.enabled) {
+    const bot = buildCommentBotProvider(config.comment_bot.model);
+    if (bot) {
+      decision.botSummary = await summarizeDecision(decision, bot);
+    }
+  }
   if (outputMode === "artifact") {
     await writeDecisionFile(decision, decisionFile);
   } else {
@@ -37957,6 +38042,18 @@ function buildSystem1Provider() {
     accountId: core2.getInput("cloudflare-account-id", { required: true }),
     apiToken: core2.getInput("cloudflare-api-token", { required: true }),
     model: model?.replace("@cf/cloudflare/", "")
+  });
+}
+function buildCommentBotProvider(model) {
+  const accountId = core2.getInput("cloudflare-account-id");
+  const apiToken = core2.getInput("cloudflare-api-token");
+  if (!accountId || !apiToken) {
+    return void 0;
+  }
+  return new OpenAiCompatProvider({
+    baseUrl: `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/v1`,
+    apiKey: apiToken,
+    model
   });
 }
 function buildSystem2Provider() {

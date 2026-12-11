@@ -111,10 +111,15 @@ testing as a separate phase at the end.
       flagged low reproducibility, attached the needs-repro comment, and (correctly) didn't
       escalate since confidence was high enough. Still dry-run only, and PRs haven't been tested
       yet — see below.)*
-- [ ] **M4b — Flip dry-run off and test the PR path.** So far only issues + dry-run have been
-      proven. Still need: (1) set `dry-run: "false"` on `sieve-report.yml` and confirm the label
-      and comment actually land on the issue for real, (2) open a test PR (same-repo, not a fork
-      yet) to exercise `pr-triage.ts` and the preflight rules for the first time.
+- [x] **M4b — Flip dry-run off and test the PR path.** *(Test: `dry-run: "false"` initially only
+      landed on a branch, not `main` — `workflow_run` always uses the Report workflow as committed
+      on the default branch, so it correctly stayed in dry-run until the branch was merged. Good
+      confirmation the security model works as intended, not a bug. After merging, PR #3 (same-repo
+      branch, not a fork yet) got a real `needs-tests` label applied for real, visible in the GitHub
+      UI. `escalated: false` here is because no `llm-api-key` is configured yet — `risk_level`
+      confidence was actually only 0.497, well below the 0.72 escalate threshold, so this would
+      have escalated once Stage 2 is wired up (M5). Not a false negative, just an unconfigured
+      stage.)*
 - [ ] **M5 — Verify Stage 2 escalation for real.** Get an OpenAI/OpenRouter key, force an
       escalation (e.g. a fake "security" risk PR), confirm the comment that gets posted is
       actually useful and not garbled. *(Test: same dry-run-first approach as M4.)*
@@ -125,6 +130,51 @@ testing as a separate phase at the end.
       recorded webhook fixtures so tests don't need network access, maybe the duplicate-detection
       feature we noticed `jev-triage` has that we don't. Only worth doing once M3–M6 prove the
       core idea actually works end to end.
+- [x] **M8 — CodeRabbit-style comment bot.** Right now a successful triage either applies a
+      bare label with no explanation (PR #3) or stays completely silent unless Stage 2 escalates.
+      Goal: every PR/issue gets a short, branded, human-readable comment explaining what Stage 1
+      decided and why, for near-zero added cost (not a new expensive LLM call on every event).
+      All sub-milestones below are code-complete and unit-tested; **not yet tested live** on the
+      real repo — that's the next step once this is pushed.
+  - [x] **M8a — Smoke-test the comment bot model for real.** Confirmed: Workers AI's
+        OpenAI-compatible endpoint is `https://api.cloudflare.com/.../ai/v1/chat/completions`,
+        same Bearer token as Clef, model id `@cf/ibm-granite/granite-4.0-h-micro` — our existing
+        `OpenAiCompatProvider` worked completely unmodified. *(Test: `npm run smoke:bot` against
+        PR #3's real decision — 122in/64out tokens, 2452ms, ≈0.8 Neurons (well inside the 10k/day
+        free allowance). Output was accurate but dry/stat-recital-y ("confidence score of
+        0.4973, indicating...") — the system prompt needs tightening in M8b so it reads like a
+        comment a person wrote, not a readout of the JSON.)*
+  - [x] **M8b — Redesign `Decision` + the comment template.** Added `Decision.botSummary`
+        (optional, validated as a string), `src/comment-bot.ts` (`summarizeDecision`, tightened
+        system prompt fixing the dry/stat-recital tone from M8a, deterministic fallback summary if
+        the bot call fails or returns empty), and `src/comment-template.ts` (`buildComment`:
+        header → bot summary → Stage 2 `commentBody` if present → collapsible `<details>`
+        "Decision details" block with classification/labels/confidence table → telemetry footer).
+        `reporter.ts` now always posts a comment via `buildComment` instead of only when
+        `commentBody` was set. Wired into `main.ts`: `runTriageMode` builds a comment-bot provider
+        from the same `cloudflare-account-id`/`cloudflare-api-token` inputs (skipped if either is
+        missing, e.g. when running with TypeSafe as System 1) and sets `decision.botSummary`
+        before the artifact-write/direct-apply branch, gated on `config.comment_bot.enabled`.
+        46 tests green, `dist/index.js` rebuilt and verified.
+  - [x] **M8c — Add the "in progress" placeholder.** A small new job firing immediately on
+        `issues`/`pull_request`, safe to give write permission directly since it never reads
+        untrusted content — it only posts a fixed string ("🔍 Sieve is triaging this...") keyed by
+        the trusted PR/issue number, tagged with the existing `<!-- sieve-triage -->` marker so
+        the Report job's current edit-in-place logic becomes the "reveal" step for free. Not real
+        character-by-character streaming (GitHub comments can't do that) - two states, same as
+        CodeRabbit actually does under the hood. *(Implemented as a new `mode: placeholder` on the
+        action — `postPlaceholderComment` in `reporter.ts` reuses the existing `upsertComment`
+        marker logic — plus a new `placeholder` job in `sieve-triage.yml` with its own
+        `issues: write`/`pull-requests: write` permissions, triggered on the same `issues`/
+        `pull_request` events as the untrusted `triage` job, checking out `main` only, never PR
+        content.)*
+  - [x] **M8d — Update the docs.** `ARCHITECTURE.md`: pipeline diagram gained the comment-bot
+        step, new "Comment Bot" subsection, security-model note on the `placeholder` job, directory
+        structure gained `comment-bot.ts`/`comment-template.ts`/`decision.ts`. `CONFIGURATION.md`:
+        `placeholder` job added to the Quickstart's first workflow file (not a third file - same
+        triggers as `triage`), `mode` input description extended, new `comment_bot` config block,
+        §4 renamed to cover the full comment structure (bot summary → Stage 2 text → collapsible
+        details → telemetry footer), not just the footer.
 
 ---
 
@@ -139,6 +189,16 @@ testing as a separate phase at the end.
   `Lochy2000/SIEVE` hit exactly that stale-bundle bug, failing with the same error the smoke test
   had already fixed once. Lesson: green tests only prove `src/` is correct, not that the shippable
   artifact matches it — always `npm run build` and check it in before trusting a real Action run.
+
+- **A privileged workflow's behavior is governed by `main`, not the PR touching it.** We flipped
+  `dry-run` to `"false"` on a feature branch and the very next real run still used `"true"` —
+  correctly, because `workflow_run` always executes the triggering workflow as committed on the
+  default branch, never the PR's copy. Worth remembering before assuming a workflow-file edit
+  "didn't work": check whether it's actually merged to `main` first.
+
+- **GitHub Actions deprecated Node 20 runners** (forcing everything onto Node 24 regardless of
+  what `action.yml` declares) partway through this project. Bumped `action.yml`'s
+  `runs.using` from `node20` to `node24` once the deprecation warning showed up in a real run.
 
 ---
 

@@ -39,9 +39,24 @@ GitHub Webhook (issues / pull_request_target)
                                                │ • Deep diff / root-cause │
                                                │   analysis & review      │
                                                └──────────────────────────┘
+       │                     │                         │
+       └─────────────────────┴─────────────────────────┘
+                              ▼
+┌──────────────────────────────────────────────────────────┐
+│ COMMENT BOT: plain-English summary (~0.8 Neurons/call)   │
+│ • Cheap Workers AI model (granite-4.0-h-micro), OpenAI-  │
+│   compatible endpoint, reuses the Stage 2 client class   │
+│ • Runs on every decision, not just escalations           │
+└──────┬───────────────────────────────────────────────────┘
+       │
+       ▼
+   Single PR/issue comment, edited in place (CodeRabbit-style):
+   a fixed "🔍 Sieve is triaging this..." placeholder posted
+   immediately, then replaced with the bot's summary + a
+   collapsible "Decision details" block once triage finishes.
 ```
 
-![alt text](image.png)
+![arch-diagram.png](../arch-diagram.png)
 
 ### Stage 0: Deterministic Pre-Flight Rules
 Hard rules execute in TypeScript before any external API call is made:
@@ -89,6 +104,26 @@ Stage 2 is triggered **only** when one of the following conditions is met:
 
 When triggered, Sieve invokes an OpenAI-compatible chat completions endpoint (supporting OpenAI, Anthropic via OpenRouter/proxy, or Cloudflare Workers AI LLMs) with a structured system prompt pre-seeded with the Stage 1 findings.
 
+### Comment Bot: a CodeRabbit-style summary, for near-zero added cost
+A successful Stage 1-only decision used to apply a bare label with no explanation. The comment
+bot step closes that gap on **every** triage (not just Stage 2 escalations) without adding a
+second expensive LLM call: it reuses the same `OpenAiCompatProvider` class Stage 2 uses, pointed
+instead at Workers AI's OpenAI-compatible endpoint (`.../ai/v1/chat/completions`, same Bearer
+token as Clef) and a very cheap model (`@cf/ibm-granite/granite-4.0-h-micro`, ≈0.8 Neurons per
+call — well inside Workers AI's 10,000 Neurons/day free tier). It turns the raw Stage 1/2 output
+into 2-3 plain-English sentences (`Decision.botSummary`), with a deterministic templated fallback
+if the call fails or returns empty content, so a flaky or unconfigured bot step never breaks the
+core triage pipeline.
+
+The comment itself follows CodeRabbit's actual mechanics (confirmed against CodeRabbit's own
+docs, not assumed): one comment per PR/issue, edited in place rather than streamed token-by-token
+(GitHub comments can't stream). A write-permitted job posts a fixed placeholder string
+("🔍 Sieve is triaging this...") the moment the event fires; once Stage 0-2 finish, the same
+idempotent comment-marker logic (`<!-- sieve-triage -->`) that already powered Sieve's comments
+edits that placeholder into the bot summary plus a collapsible `<details><summary>Decision
+details</summary>` block (classification, labels, confidence table) — two states, not real
+streaming, matching CodeRabbit's own UX under the hood.
+
 ---
 
 ## 2. Security Model & Untrusted Input Handling
@@ -97,6 +132,7 @@ As of **2026-12-02**, GitHub blocks `pull_request_target` by default on public r
 
 * **Workflow A — `sieve-triage.yml` (trigger: `pull_request`, no secrets):** Runs with the default read-only, no-secrets token. Never checks out fork code — all diff and file metadata is retrieved read-only via the GitHub REST API (`octokit.rest.pulls.get` / `listFiles`). Runs Stage 0, Stage 1, and (if escalated) Stage 2, then writes its decision — labels, comment body, confidence scores, and the **PR number** — to a JSON file uploaded via `actions/upload-artifact`.
 * **Workflow B — `sieve-report.yml` (trigger: `workflow_run`, triggered on Workflow A's completion):** Runs in the base repository's trusted context with a write token. Downloads Workflow A's artifact via `actions/download-artifact` and treats its contents strictly as **data, never code** — the PR number is validated as an integer before use, and nothing from the artifact is executed, evaluated, or passed to a shell. It then applies labels and posts/updates the comment using `github-token`.
+* **`placeholder` job (same `sieve-triage.yml` file, same triggers as Workflow A):** The one job that's given write permission (`issues: write`, `pull-requests: write`) directly on the untrusted `pull_request`/`issues` trigger, rather than going through the `workflow_run` handoff. This is safe specifically because it never reads diff content, PR title/body text, or anything else attacker-influenced — it only reads the numeric issue/PR number GitHub itself attaches to the event, and posts one fixed string. It exists purely so a "triaging..." comment appears immediately, ahead of Workflow B's eventual edit-in-place reveal.
 
 Issue triage has no fork-trust boundary to cross and keeps using a single workflow on the plain `issues` trigger.
 
@@ -120,17 +156,20 @@ sieve/
 │   ├── main.ts                 # Entrypoint: event routing & error handling
 │   ├── config.ts               # Base-branch YAML loader & Zod schema validator
 │   ├── preflight.ts            # Stage 0 deterministic path, size, and author rules
+│   ├── decision.ts             # Decision type + artifact read/write (data-only validation)
+│   ├── comment-bot.ts          # Cheap plain-English summary of a Decision (M8)
+│   ├── comment-template.ts     # Pure comment-body builder (summary + collapsible details)
 │   ├── providers/
 │   │   ├── types.ts            # Unified SystemOneProvider & SystemTwoProvider interfaces
 │   │   ├── clef.ts             # Cloudflare Workers AI Clef REST adapter
 │   │   ├── jev.ts              # TypeSafe AI Jev REST adapter
-│   │   └── openai-compat.ts    # Stage 2 LLM client (OpenAI / OpenRouter / Workers AI)
+│   │   └── openai-compat.ts    # Stage 2 LLM + comment-bot client (OpenAI / OpenRouter / Workers AI)
 │   ├── pipelines/
 │   │   ├── issue-triage.ts     # Issue evaluation, templates, and escalation logic
 │   │   └── pr-triage.ts        # PR diff fetching, risk gating, and review escalation
 │   └── github/
 │       ├── context.ts          # Read-only Octokit fetchers for diffs, files, and issues
-│       └── reporter.ts         # Label sync, idempotent comment updater, and Step Summary
+│       └── reporter.ts         # Label sync, idempotent comment updater (+ placeholder), Step Summary
 ├── tests/
 │   ├── preflight.test.ts
 │   ├── routing.test.ts

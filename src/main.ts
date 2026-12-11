@@ -1,9 +1,10 @@
 import * as core from "@actions/core";
 import * as github from "@actions/github";
+import { summarizeDecision } from "./comment-bot";
 import { loadConfig } from "./config";
 import { readDecisionFile, writeDecisionFile, type Decision } from "./decision";
 import { GitHubConfigSource, fetchIssueContext, fetchPullRequestContext, type Octokit } from "./github/context";
-import { applyDecision } from "./github/reporter";
+import { applyDecision, postPlaceholderComment } from "./github/reporter";
 import { triageIssue } from "./pipelines/issue-triage";
 import { triagePullRequest } from "./pipelines/pr-triage";
 import { ClefProvider } from "./providers/clef";
@@ -16,9 +17,24 @@ async function run(): Promise<void> {
 
   if (mode === "report") {
     await runReportMode();
+  } else if (mode === "placeholder") {
+    await runPlaceholderMode();
   } else {
     await runTriageMode();
   }
+}
+
+async function runPlaceholderMode(): Promise<void> {
+  const githubToken = core.getInput("github-token", { required: true });
+  const octokit = github.getOctokit(githubToken);
+  const { owner, repo } = github.context.repo;
+
+  const number = github.context.payload.issue?.number ?? github.context.payload.pull_request?.number;
+  if (number === undefined) {
+    throw new Error("No issue or pull request number found on the event payload");
+  }
+
+  await postPlaceholderComment(octokit, owner, repo, number);
 }
 
 async function runReportMode(): Promise<void> {
@@ -70,6 +86,13 @@ async function runTriageMode(): Promise<void> {
     throw new Error(`Unsupported event: ${github.context.eventName}`);
   }
 
+  if (config.comment_bot.enabled) {
+    const bot = buildCommentBotProvider(config.comment_bot.model);
+    if (bot) {
+      decision.botSummary = await summarizeDecision(decision, bot);
+    }
+  }
+
   if (outputMode === "artifact") {
     await writeDecisionFile(decision, decisionFile);
   } else {
@@ -106,6 +129,19 @@ function buildSystem1Provider(): SystemOneProvider {
     accountId: core.getInput("cloudflare-account-id", { required: true }),
     apiToken: core.getInput("cloudflare-api-token", { required: true }),
     model: model?.replace("@cf/cloudflare/", ""),
+  });
+}
+
+function buildCommentBotProvider(model: string): SystemTwoProvider | undefined {
+  const accountId = core.getInput("cloudflare-account-id");
+  const apiToken = core.getInput("cloudflare-api-token");
+  if (!accountId || !apiToken) {
+    return undefined;
+  }
+  return new OpenAiCompatProvider({
+    baseUrl: `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/v1`,
+    apiKey: apiToken,
+    model,
   });
 }
 

@@ -39,3 +39,24 @@ jobs:
         with:
           name: sieve-decision
           path: decision.json
+
+  # Fires alongside `triage` on the same trigger, but never reads diff/PR content - only the
+  # issue/PR number from the event payload - so it's safe to give it write permission directly,
+  # without routing through the workflow_run handoff the `triage` job above uses.
+  placeholder:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'issues' || github.event.pull_request.draft == false
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Post "triaging" placeholder comment
+        uses: ./
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          mode: placeholder

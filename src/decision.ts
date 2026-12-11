@@ -8,6 +8,8 @@ export interface Decision {
   commentBody?: string;
   /** issue_type for issues, risk_level for pull requests - the headline Stage 1 classification. */
   classification?: string;
+  /** Plain-English summary from the cheap comment-bot model (M8). Absent if that step failed or is disabled. */
+  botSummary?: string;
   escalated: boolean;
   confidence: Record<string, number>;
   telemetry: {
@@ -52,6 +54,9 @@ function validateDecision(value: unknown): Decision {
   if (candidate.classification !== undefined && typeof candidate.classification !== "string") {
     throw new Error("Decision file has an invalid classification");
   }
+  if (candidate.botSummary !== undefined && typeof candidate.botSummary !== "string") {
+    throw new Error("Decision file has an invalid botSummary");
+  }
   if (typeof candidate.escalated !== "boolean") {
     throw new Error("Decision file has an invalid escalated flag");
   }
@@ -62,6 +67,7 @@ function validateDecision(value: unknown): Decision {
     labels: candidate.labels as string[],
     commentBody: candidate.commentBody as string | undefined,
     classification: candidate.classification as string | undefined,
+    botSummary: candidate.botSummary as string | undefined,
     escalated: candidate.escalated,
     confidence: (candidate.confidence as Record<string, number>) ?? {},
     telemetry: (candidate.telemetry as Decision["telemetry"]) ?? { provider: "unknown", model: "unknown", latencyMs: 0 },
