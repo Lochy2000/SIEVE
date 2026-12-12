@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -62,6 +62,5 @@ describe("decision file round-trip", () => {
 });
 
 async function writeFileRaw(path: string, contents: string): Promise<void> {
-  const { writeFile } = await import("node:fs/promises");
   await writeFile(path, contents, "utf-8");
 }
