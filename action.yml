@@ -32,10 +32,10 @@ inputs:
     required: false
     default: "@cf/cloudflare/clef-flash"
   cloudflare-account-id:
-    description: "Cloudflare account ID. Required when system1-provider is 'cloudflare'."
+    description: "Cloudflare account ID. Required when system1-provider is 'cloudflare'; also used by the comment bot (mode: triage) regardless of system1-provider, if set."
     required: false
   cloudflare-api-token:
-    description: "Cloudflare API token with Workers AI read permission. Required when system1-provider is 'cloudflare'."
+    description: "Cloudflare API token with both 'Workers AI - Read' and 'Workers AI - Edit' permissions. Required when system1-provider is 'cloudflare'; also used by the comment bot (mode: triage) regardless of system1-provider, if set."
     required: false
   typesafe-api-key:
     description: "TypeSafe AI API key. Required when system1-provider is 'typesafe'."

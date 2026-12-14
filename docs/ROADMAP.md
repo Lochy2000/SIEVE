@@ -135,7 +135,14 @@ testing as a separate phase at the end.
       Goal: every PR/issue gets a short, branded, human-readable comment explaining what Stage 1
       decided and why, for near-zero added cost (not a new expensive LLM call on every event).
       All sub-milestones below are code-complete and unit-tested; **not yet tested live** on the
-      real repo — that's the next step once this is pushed.
+      real repo — that's the next step once this is pushed. *(A code review after M8b/c caught
+      two real bugs in the `placeholder` job, both fixed: (1) fork PRs get a read-only
+      `GITHUB_TOKEN` no matter what permissions the job declares, so `runPlaceholderMode` now
+      catches and warns instead of throwing, so a 403 there can't fail the whole workflow run and
+      block `sieve-report.yml`'s `workflow_run` gate; (2) `postPlaceholderComment` now skips
+      posting if a marked comment already exists, so a repeat event like `issues: edited` can't
+      clobber an already-posted final decision back to "triaging...". `runPlaceholderMode` also
+      now honors `dry-run`. 48 tests green, including new `tests/reporter.test.ts` coverage.)*
   - [x] **M8a — Smoke-test the comment bot model for real.** Confirmed: Workers AI's
         OpenAI-compatible endpoint is `https://api.cloudflare.com/.../ai/v1/chat/completions`,
         same Bearer token as Clef, model id `@cf/ibm-granite/granite-4.0-h-micro` — our existing

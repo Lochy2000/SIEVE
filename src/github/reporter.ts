@@ -7,8 +7,19 @@ import type { Octokit } from "./context";
 const COMMENT_MARKER = "<!-- sieve-triage -->";
 const PLACEHOLDER_BODY = "🔍 **Sieve** is triaging this now — results will appear here shortly.";
 
+/**
+ * Posts the placeholder only if no marked comment exists yet - never overwrites one. Without
+ * this, a repeat event (e.g. `issues: edited`, `pull_request: synchronize`) after the real
+ * decision comment has already been posted would clobber it back to "triaging...".
+ */
 export async function postPlaceholderComment(octokit: Octokit, owner: string, repo: string, issueNumber: number): Promise<void> {
-  await upsertComment(octokit, owner, repo, issueNumber, PLACEHOLDER_BODY);
+  const comments = await octokit.paginate(octokit.rest.issues.listComments, { owner, repo, issue_number: issueNumber });
+  const existing = comments.find((comment) => comment.body?.includes(COMMENT_MARKER));
+  if (existing) {
+    return;
+  }
+
+  await octokit.rest.issues.createComment({ owner, repo, issue_number: issueNumber, body: `${PLACEHOLDER_BODY}\n\n${COMMENT_MARKER}` });
 }
 
 export async function applyDecision(

@@ -26,6 +26,7 @@ async function run(): Promise<void> {
 
 async function runPlaceholderMode(): Promise<void> {
   const githubToken = core.getInput("github-token", { required: true });
+  const dryRun = core.getBooleanInput("dry-run");
   const octokit = github.getOctokit(githubToken);
   const { owner, repo } = github.context.repo;
 
@@ -34,7 +35,19 @@ async function runPlaceholderMode(): Promise<void> {
     throw new Error("No issue or pull request number found on the event payload");
   }
 
-  await postPlaceholderComment(octokit, owner, repo, number);
+  if (dryRun) {
+    core.info(`Dry run: would post placeholder comment on #${number}`);
+    return;
+  }
+
+  try {
+    await postPlaceholderComment(octokit, owner, repo, number);
+  } catch (error) {
+    // Fork PRs get a read-only GITHUB_TOKEN no matter what this job's `permissions:` block
+    // declares. The placeholder is a nice-to-have, never something that should fail this job
+    // and, through it, block sieve-report.yml's `workflow_run` conclusion gate.
+    core.warning(`Could not post placeholder comment: ${error instanceof Error ? error.message : String(error)}`);
+  }
 }
 
 async function runReportMode(): Promise<void> {

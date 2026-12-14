@@ -38,7 +38,7 @@ describe("decision file round-trip", () => {
     const path = join(dir, "bad.json");
     await writeDecisionFile({ ...sampleDecision, number: 4.5 }, path);
     await expect(readDecisionFile(path)).rejects.toThrow(/invalid number/);
-  });
+  });s
 
   it("rejects a decision file with a negative issue/PR number", async () => {
     const path = join(dir, "bad.json");
