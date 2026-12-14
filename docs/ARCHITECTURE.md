@@ -55,8 +55,9 @@ GitHub Webhook (issues / pull_request_target)
    immediately, then replaced with the bot's summary + a
    collapsible "Decision details" block once triage finishes.
 ```
-
+ 
 ![arch-diagram.png](../arch-diagram.png)
+
 
 ### Stage 0: Deterministic Pre-Flight Rules
 Hard rules execute in TypeScript before any external API call is made:
