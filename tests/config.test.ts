@@ -9,6 +9,8 @@ describe("DEFAULT_CONFIG", () => {
     expect(DEFAULT_CONFIG.issues.min_reproducibility_score).toBe(3);
     expect(DEFAULT_CONFIG.pull_requests.escalate_risk_levels).toEqual(["architectural", "security"]);
     expect(DEFAULT_CONFIG.escalation.max_diff_tokens).toBe(12000);
+    expect(DEFAULT_CONFIG.comment_bot.enabled).toBe(true);
+    expect(DEFAULT_CONFIG.comment_bot.model).toBe("@cf/ibm-granite/granite-4.0-h-micro");
   });
 });
 

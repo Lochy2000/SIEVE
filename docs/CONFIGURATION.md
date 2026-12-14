@@ -50,7 +50,29 @@ jobs:
         with:
           name: sieve-decision
           path: decision.json
+
+  # Fires on the same trigger as `triage` above, but only ever reads the numeric issue/PR
+  # number GitHub attaches to the event - never diff/title/body content - so it's safe to give
+  # it write permission directly instead of going through the workflow_run handoff.
+  placeholder:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'issues' || github.event.pull_request.draft == false
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - name: Post "triaging" placeholder comment
+        uses: your-org/sieve@v0.1.0
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          mode: placeholder
 ```
+
+This placeholder job posts a fixed "🔍 Sieve is triaging this..." comment immediately, tagged with
+the same `<!-- sieve-triage -->` marker `sieve-report.yml` looks for — so the report job below
+edits that comment in place with the real summary instead of posting a second one (CodeRabbit-style:
+one comment, revealed in two states, not streamed).
 
 ### `.github/workflows/sieve-report.yml` (trusted, has write token, applies decisions)
 
@@ -96,7 +118,7 @@ contents.
 | Input | Required | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `github-token` | Yes | `${{ github.token }}` | In `sieve-triage.yml`, only needs `contents: read` (read-only metadata/diff fetch). In `sieve-report.yml`, needs `issues: write` and `pull-requests: write` to apply labels/comments. |
-| `mode` | No | `triage` | `triage` runs Stage 0–2 and writes a decision; `report` reads a decision artifact and applies it. Matches the two-workflow split described in §1. |
+| `mode` | No | `triage` | `triage` runs Stage 0–2 and writes a decision; `report` reads a decision artifact and applies it; `placeholder` posts a fixed "triaging..." comment that `report` later edits in place. Matches the workflow split described in §1. |
 | `output-mode` | No | `direct` | `direct` applies labels/comments immediately (fine for the no-fork `issues` trigger); `artifact` writes `decision.json` instead, for handoff to `sieve-report.yml`. |
 | `decision-file` | Conditional | `decision.json` | Path to the decision file; required when `mode: report`. |
 | `config-path` | No | `.github/sieve.yml` | Path to configuration file on the repository's default branch. |
@@ -187,13 +209,26 @@ escalation:
   max_diff_tokens: 12000
   post_review_comment: true
   include_telemetry_footer: true
+
+# Comment bot: cheap plain-English summary posted on every triage, not just escalations.
+# Reuses the same cloudflare-account-id/cloudflare-api-token inputs as the Clef provider
+# (Workers AI's OpenAI-compatible endpoint, same Bearer token) - skipped automatically if
+# either is missing, e.g. when system1-provider is set to typesafe.
+comment_bot:
+  enabled: true
+  model: "@cf/ibm-granite/granite-4.0-h-micro"
 ```
 
 ---
 
-## 4. Telemetry Footer Format
+## 4. Comment Structure & Telemetry Footer Format
 
-When `include_telemetry_footer: true` is enabled, Sieve appends a single-line execution summary to any comment it posts (or updates in place on subsequent pushes):
+Every triage posts (or edits in place) exactly one comment, built in this order: the comment
+bot's 2-3 sentence plain-English summary → any Stage 2 deep-review text → a collapsible
+`<details><summary>Decision details</summary>` block (classification, labels, confidence table)
+→ the telemetry footer below, if enabled.
+
+When `include_telemetry_footer: true` is enabled, Sieve appends a single-line execution summary:
 
 ```markdown
 ---

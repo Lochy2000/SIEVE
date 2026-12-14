@@ -4,11 +4,11 @@ author: "your-org"
 
 inputs:
   github-token:
-    description: "Token used to call the GitHub API. Needs issues:write and pull-requests:write in mode: report."
+    description: "Token used to call the GitHub API. Needs issues:write and pull-requests:write in mode: report or mode: placeholder."
     required: true
     default: ${{ github.token }}
   mode:
-    description: "'triage' runs Stage 0-2 and produces a decision; 'report' applies a previously produced decision."
+    description: "'triage' runs Stage 0-2 and produces a decision; 'report' applies a previously produced decision; 'placeholder' posts a fixed \"triaging...\" comment that the report step later edits in place."
     required: false
     default: "triage"
   output-mode:
@@ -32,10 +32,10 @@ inputs:
     required: false
     default: "@cf/cloudflare/clef-flash"
   cloudflare-account-id:
-    description: "Cloudflare account ID. Required when system1-provider is 'cloudflare'."
+    description: "Cloudflare account ID. Required when system1-provider is 'cloudflare'; also used by the comment bot (mode: triage) regardless of system1-provider, if set."
     required: false
   cloudflare-api-token:
-    description: "Cloudflare API token with Workers AI read permission. Required when system1-provider is 'cloudflare'."
+    description: "Cloudflare API token with both 'Workers AI - Read' and 'Workers AI - Edit' permissions. Required when system1-provider is 'cloudflare'; also used by the comment bot (mode: triage) regardless of system1-provider, if set."
     required: false
   typesafe-api-key:
     description: "TypeSafe AI API key. Required when system1-provider is 'typesafe'."
@@ -63,5 +63,5 @@ outputs:
     description: "The risk_level/issue_type decision for pull requests, when applicable."
 
 runs:
-  using: "node20"
+  using: "node24"
   main: "dist/index.js"
