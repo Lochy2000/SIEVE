@@ -39,8 +39,13 @@ jobs:
           system1-provider: cloudflare # 'cloudflare' or 'typesafe'
           cloudflare-account-id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          # Optional: only required if Stage 2 escalation is enabled
-          llm-api-key: ${{ secrets.LLM_API_KEY }}
+          # Optional: only required if Stage 2 escalation is enabled. Any OpenAI-compatible
+          # endpoint works (OpenAI, OpenRouter, ...); shown here reusing the same Cloudflare
+          # account/token above via Workers AI's OpenAI-compatible endpoint, so Stage 2 stays
+          # within the free daily Neuron allowance instead of needing a separate paid key.
+          llm-base-url: https://api.cloudflare.com/client/v4/accounts/${{ secrets.CLOUDFLARE_ACCOUNT_ID }}/ai/v1
+          llm-api-key: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          llm-model: "@cf/meta/llama-3.1-8b-instruct"
           dry-run: "false"
           # Writes decision.json (labels, comment body, confidence, PR number) instead of
           # calling the GitHub write APIs directly, since this job has no write token.

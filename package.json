@@ -11,7 +11,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "smoke:clef": "tsx scripts/smoke-test-clef.ts",
-    "smoke:bot": "tsx scripts/smoke-test-bot.ts"
+    "smoke:bot": "tsx scripts/smoke-test-bot.ts",
+    "smoke:stage2": "tsx scripts/smoke-test-stage2.ts"
   },
   "dependencies": {
     "@actions/core": "^1.11.1",

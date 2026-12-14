@@ -65,11 +65,13 @@ and a second live run confirmed the parser handles real responses correctly.
 **Not done / not verified yet:**
 - The Jev (TypeSafe) provider has never been called against the real API — only Clef-flash has.
 - Stage 2 (the actual LLM escalation call) has never been tested against a real provider.
-- Only the `issues` path has run as a real Action, and only in `dry-run`. The `pull_request` side
-  of the `pull_request` + `workflow_run` artifact handoff is still completely unverified, and
-  nothing has actually posted a live label/comment yet.
 - Nothing has been tested from an actual fork PR — the specific threat model the two-workflow
   split exists for.
+
+**Verified since the above was written:** the `pull_request` + `workflow_run` artifact handoff,
+real label/comment posting (PR #3), and the full M8 comment-bot pipeline (placeholder → reveal,
+bot summary + decision details + telemetry footer, PR #16) have all now run for real on
+`Lochy2000/SIEVE` — see M4b and M8 below.
 
 ---
 
@@ -99,9 +101,14 @@ testing as a separate phase at the end.
       I/O. *(Test: 35 unit tests + typecheck + build, all offline/mocked — done.)*
 - [x] **M2 — Verify Stage 1 against the real Clef-flash API.** *(Test: `npm run smoke:clef`,
       fixed two real bugs it found — done.)*
-- [ ] **M3 — Verify Stage 1 against the real Jev API too**, and confirm (or disprove) Cloudflare's
-      "schema-compatible with Jev" claim for our shared parser. *(Test: a `smoke:jev` script,
-      same pattern as the Clef one.)*
+- [ ] **M3 — (deprioritized/optional) Verify Stage 1 against the real Jev API.** Decided this isn't
+      worth doing unless someone actually needs the TypeSafe path: Jev has no free tier (billed per
+      input token, no documented monthly allowance), needs its own separate paid vendor account,
+      and from research is ~524ms median latency vs. Clef-flash's ~39ms — strictly worse on cost,
+      setup friction, and speed, with no evidence it classifies any better. Clef-flash is already
+      the documented default and the only provider actually in use. The `JevProvider` code stays
+      (unit-tested, zero cost to keep), this just isn't worth spending real money/time validating
+      against the live API right now. *(If revisited: a `smoke:jev` script, same pattern as Clef's.)*
 - [x] **M4 — Run it as an actual GitHub Action (issues path).** Dogfooding on this repo
       (`Lochy2000/SIEVE`) itself rather than a separate throwaway repo — `sieve-triage.yml` +
       `sieve-report.yml` reference the action locally (`uses: ./`), with `actions/checkout` pinned
@@ -120,9 +127,20 @@ testing as a separate phase at the end.
       confidence was actually only 0.497, well below the 0.72 escalate threshold, so this would
       have escalated once Stage 2 is wired up (M5). Not a false negative, just an unconfigured
       stage.)*
-- [ ] **M5 — Verify Stage 2 escalation for real.** Get an OpenAI/OpenRouter key, force an
-      escalation (e.g. a fake "security" risk PR), confirm the comment that gets posted is
-      actually useful and not garbled. *(Test: same dry-run-first approach as M4.)*
+- [ ] **M5 — Verify Stage 2 escalation for real.** Decided against a separate OpenAI/OpenRouter
+      key: `llm-base-url`/`llm-api-key`/`llm-model` just need any OpenAI-compatible endpoint, so
+      Stage 2 now reuses the same Cloudflare account/token as Stage 1 and the comment bot, pointed
+      at Workers AI's OpenAI-compatible endpoint with `@cf/meta/llama-3.1-8b-instruct` — stays
+      within the free daily Neuron allowance instead of needing a new paid account.
+      `sieve-triage.yml`'s `triage` job and `CONFIGURATION.md`'s Quickstart example both updated.
+      Added `scripts/smoke-test-stage2.ts` (`npm run smoke:stage2`) — sends the exact system
+      prompt `pr-triage.ts` uses on a real escalation against a fake PR that silently widens an
+      admin check (`req.user?.role` truthy check instead of `=== 'admin'`) and deletes the tests
+      that would've caught it, to see whether the model actually flags that or just restates the
+      diff. **Not yet run** — that's the next step, then a real escalation needs to be forced on
+      an actual PR to confirm the posted comment end-to-end. *(Test: `npm run smoke:stage2`
+      first, then same dry-run-first approach as M4 on a real PR designed to trigger `risk_level:
+      security` or low confidence.)*
 - [ ] **M6 — Try it on a PR from a fork**, since that's the whole reason for the two-workflow
       split. A PR from your own branch in the same repo won't exercise the untrusted-fork path.
       *(Test: open a PR from a fork of the test repo, confirm labels/comments still land.)*
@@ -134,15 +152,20 @@ testing as a separate phase at the end.
       bare label with no explanation (PR #3) or stays completely silent unless Stage 2 escalates.
       Goal: every PR/issue gets a short, branded, human-readable comment explaining what Stage 1
       decided and why, for near-zero added cost (not a new expensive LLM call on every event).
-      All sub-milestones below are code-complete and unit-tested; **not yet tested live** on the
-      real repo — that's the next step once this is pushed. *(A code review after M8b/c caught
-      two real bugs in the `placeholder` job, both fixed: (1) fork PRs get a read-only
-      `GITHUB_TOKEN` no matter what permissions the job declares, so `runPlaceholderMode` now
-      catches and warns instead of throwing, so a 403 there can't fail the whole workflow run and
-      block `sieve-report.yml`'s `workflow_run` gate; (2) `postPlaceholderComment` now skips
-      posting if a marked comment already exists, so a repeat event like `issues: edited` can't
-      clobber an already-posted final decision back to "triaging...". `runPlaceholderMode` also
-      now honors `dry-run`. 48 tests green, including new `tests/reporter.test.ts` coverage.)*
+      All sub-milestones below are code-complete, unit-tested, **and now confirmed live** on the
+      real repo (PR #16, after merging to `main` — see "worth remembering" below for why it had to
+      be merged first): the placeholder comment posted immediately, then got replaced in place with
+      the bot's plain-English summary, the collapsible "Decision details" table, and the telemetry
+      footer, exactly as designed. *(A code review after M8b/c caught two real bugs in the
+      `placeholder` job, both fixed before this merge: (1) fork PRs get a read-only `GITHUB_TOKEN`
+      no matter what permissions the job declares, so `runPlaceholderMode` now catches and warns
+      instead of throwing, so a 403 there can't fail the whole workflow run and block
+      `sieve-report.yml`'s `workflow_run` gate; (2) `postPlaceholderComment` now skips posting if a
+      marked comment already exists, so a repeat event like `issues: edited` can't clobber an
+      already-posted final decision back to "triaging...". `runPlaceholderMode` also now honors
+      `dry-run`. 48 tests green, including new `tests/reporter.test.ts` coverage. A PR actually
+      testing this (#14) hit the `uses: ./` + `ref: main` dogfooding gotcha below before merge —
+      not a bug in this feature.)*
   - [x] **M8a — Smoke-test the comment bot model for real.** Confirmed: Workers AI's
         OpenAI-compatible endpoint is `https://api.cloudflare.com/.../ai/v1/chat/completions`,
         same Bearer token as Clef, model id `@cf/ibm-granite/granite-4.0-h-micro` — our existing
@@ -206,6 +229,20 @@ testing as a separate phase at the end.
 - **GitHub Actions deprecated Node 20 runners** (forcing everything onto Node 24 regardless of
   what `action.yml` declares) partway through this project. Bumped `action.yml`'s
   `runs.using` from `node20` to `node24` once the deprecation warning showed up in a real run.
+
+- **`uses: ./` + `checkout ref: main` means a PR can never test its own new action code, not just
+  its own workflow YAML.** We deliberately pin every job's checkout to `main` so a PR can't get its
+  modified `dist/index.js` to run with any token — but that means *any* job, including ones with no
+  write access at all (like `placeholder`), always runs whatever's bundled on `main`, never this
+  branch's. PR #14 added `mode: placeholder` and the `placeholder` job failed on its own PR with
+  `Input required and not supplied: cloudflare-account-id` — not a bug: `main`'s old action didn't
+  recognize `mode: placeholder`, fell through to `runTriageMode`, and that requires Cloudflare
+  credentials the placeholder job never sets. Confirmed by checking `origin/main`'s bundled
+  `dist/index.js` had zero references to `"placeholder"`. After merging to `main`, a fresh PR (#16)
+  exercised the real flow successfully — placeholder posted, then replaced in place with the bot
+  summary + decision details + telemetry footer. Lesson: dogfooding a new Sieve feature on this
+  repo's own PRs can only prove the *workflow YAML* is wrong before merge; proving new *action*
+  code works requires merging to `main` first, then testing on a fresh issue/PR.
 
 ---
 

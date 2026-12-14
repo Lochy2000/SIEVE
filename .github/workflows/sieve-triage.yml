@@ -32,6 +32,12 @@ jobs:
           system1-provider: cloudflare
           cloudflare-account-id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          # Stage 2 (M5): reuses the same Cloudflare account/token as Stage 1 and the comment
+          # bot, pointed at Workers AI's OpenAI-compatible endpoint instead of a paid OpenAI/
+          # OpenRouter key - stays within the free daily Neuron allowance.
+          llm-base-url: https://api.cloudflare.com/client/v4/accounts/${{ secrets.CLOUDFLARE_ACCOUNT_ID }}/ai/v1
+          llm-api-key: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          llm-model: "@cf/meta/llama-3.1-8b-instruct"
           output-mode: artifact
 
       - name: Upload decision artifact
