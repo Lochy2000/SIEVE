@@ -113,7 +113,14 @@ export async function triagePullRequest(
     riskLevel?.type === "choice" &&
     config.pull_requests.escalate_risk_levels.includes(riskLevel.choice) &&
     riskLevel.confidence >= config.thresholds.min_confidence;
-  const lowConfidence = Object.values(confidence).some((value) => value < config.thresholds.escalate_below_confidence);
+  const lowConfidence = Object.entries(confidence).some(([signal, value]) => {
+    // Noul answers are probabilities of yes, not confidence in the chosen answer.
+    // Keep the raw probabilities for labels and reporting; only normalise for escalation.
+    const certainty = signal === "is_low_effort" || signal === "missing_tests"
+      ? Math.max(value, 1 - value)
+      : value;
+    return certainty < config.thresholds.escalate_below_confidence;
+  });
 
   if (system2 && config.escalation.enabled && !preflight.isOversized && (highRisk || lowConfidence || preflight.touchesSensitivePath)) {
     escalated = true;

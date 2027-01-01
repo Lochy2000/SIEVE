@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { DEFAULT_CONFIG, type SieveConfig } from "../src/config";
 import { triagePullRequest, type PullRequestContext } from "../src/pipelines/pr-triage";
 import type { SystemOneAnswer, SystemOneProvider, SystemOneResult, SystemTwoProvider } from "../src/providers/types";
@@ -63,6 +63,45 @@ describe("triagePullRequest", () => {
   it("applies the sensitive-path label from Stage 0 regardless of the Stage 1 result", async () => {
     const config: SieveConfig = { ...DEFAULT_CONFIG, preflight: { ...DEFAULT_CONFIG.preflight, sensitive_paths: ["src/auth/**"] } };
     const decision = await triagePullRequest(baseCtx({ changedFilePaths: ["src/auth/session.ts"] }), config, fakeSystem1(trivialAnswers));
+    expect(decision.labels).toContain(config.preflight.sensitive_label);
+  });
+
+  it.each([
+    { lowEffort: 0.03, missingTests: 0.04, escalates: false, labels: [] },
+    { lowEffort: 0.49, missingTests: 0.04, escalates: true, labels: [] },
+    { lowEffort: 0.03, missingTests: 0.51, escalates: true, labels: [] },
+    { lowEffort: 0.94, missingTests: 0.96, escalates: false,
+      labels: [DEFAULT_CONFIG.pull_requests.low_effort_label, DEFAULT_CONFIG.pull_requests.missing_tests_label] },
+  ])("routes binary answers by certainty ($lowEffort, $missingTests)", async ({ lowEffort, missingTests, escalates, labels }) => {
+    const answers: Record<string, SystemOneAnswer> = {
+      ...trivialAnswers,
+      is_low_effort: { type: "noul", noul: lowEffort },
+      missing_tests: { type: "noul", noul: missingTests },
+    };
+    const system2 = fakeSystem2();
+    const complete = vi.spyOn(system2, "complete");
+    const decision = await triagePullRequest(
+      baseCtx({ changedFilePaths: ["docs/guide.md"] }), DEFAULT_CONFIG, fakeSystem1(answers), system2
+    );
+    expect(decision.escalated).toBe(escalates);
+    expect(complete).toHaveBeenCalledTimes(escalates ? 1 : 0);
+    expect(decision.labels).toEqual(labels);
+    expect(decision.confidence.is_low_effort).toBe(lowEffort);
+    expect(decision.confidence.missing_tests).toBe(missingTests);
+  });
+
+  it("still escalates a sensitive path when binary answers confidently say no", async () => {
+    const config: SieveConfig = { ...DEFAULT_CONFIG, preflight: { ...DEFAULT_CONFIG.preflight, sensitive_paths: ["src/auth/**"] } };
+    const answers: Record<string, SystemOneAnswer> = {
+      ...trivialAnswers,
+      is_low_effort: { type: "noul", noul: 0.03 },
+      missing_tests: { type: "noul", noul: 0.04 },
+    };
+    const system2 = fakeSystem2();
+    const complete = vi.spyOn(system2, "complete");
+    const decision = await triagePullRequest(baseCtx(), config, fakeSystem1(answers), system2);
+    expect(decision.escalated).toBe(true);
+    expect(complete).toHaveBeenCalledTimes(1);
     expect(decision.labels).toContain(config.preflight.sensitive_label);
   });
 
