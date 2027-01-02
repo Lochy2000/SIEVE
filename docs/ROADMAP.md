@@ -1,5 +1,8 @@
 # Sieve — Where We're At & Where We're Going
 
+> **Current development direction (2 Jan 2027):** [Review-agent roadmap](REVIEW_AGENT_PLAN.md) and [R0 research gate](evidence/R0.md). R0 is complete; R1 is the next implementation milestone. The original triage roadmap below is retained as development history.
+
+
 This is the informal companion to `ARCHITECTURE.md` and `CONFIGURATION.md` (the formal specs).
 Think of it as the project dev log: what Sieve is trying to do, what's actually built and
 verified so far, what's still a guess, and the milestones that'll take us from "prototype that
