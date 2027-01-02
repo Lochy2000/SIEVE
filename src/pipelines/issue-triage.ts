@@ -121,7 +121,7 @@ export async function triageIssue(
   const lowConfidence = Object.values(confidence).some((value) => value < config.thresholds.escalate_below_confidence);
 
   let escalated = false;
-  if (system2 && (highUrgencyVerifiedBug || lowConfidence)) {
+  if (system2 && config.escalation.enabled && (highUrgencyVerifiedBug || lowConfidence)) {
     escalated = true;
     const analysis = await system2.complete({
       systemPrompt:
@@ -129,7 +129,7 @@ export async function triageIssue(
         "either urgent or ambiguous. Give a short root-cause hypothesis and a recommended next action.",
       userContent: state,
     });
-    commentBody = [commentBody, "", "**Deeper review:**", analysis.content].filter(Boolean).join("\n");
+    commentBody = [commentBody, "", "**Deeper review:**", analysis.content].filter(Boolean).join("\n").slice(0, 16000);
   }
 
   return {

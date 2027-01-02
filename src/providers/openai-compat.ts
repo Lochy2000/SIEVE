@@ -5,6 +5,7 @@ export interface OpenAiCompatConfig {
   apiKey: string;
   model: string;
   fetchImpl?: typeof fetch;
+  timeoutMs?: number;
 }
 
 interface ChatCompletionResponse {
@@ -21,6 +22,7 @@ export class OpenAiCompatProvider implements SystemTwoProvider {
     const fetchImpl = this.config.fetchImpl ?? fetch;
     const response = await fetchImpl(`${this.config.baseUrl}/chat/completions`, {
       method: "POST",
+      signal: AbortSignal.timeout(this.config.timeoutMs ?? 30000),
       headers: {
         Authorization: `Bearer ${this.config.apiKey}`,
         "Content-Type": "application/json",
@@ -35,7 +37,7 @@ export class OpenAiCompatProvider implements SystemTwoProvider {
     });
 
     if (!response.ok) {
-      throw new Error(`System Two request failed (${response.status}): ${await response.text()}`);
+      throw new Error(`System Two request failed (${response.status})`);
     }
 
     const payload = (await response.json()) as ChatCompletionResponse;

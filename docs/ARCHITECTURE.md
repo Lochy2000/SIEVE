@@ -12,12 +12,12 @@ Instead of running an expensive, slow Large Language Model (LLM) on every reposi
 Every triggered webhook event passes through three sequential stages:
 
 ```text
-GitHub Webhook (issues / pull_request_target)
+GitHub Webhook (issues / same-repository pull_request)
        │
        ▼
 ┌──────────────────────────────────────────────────────────┐
 │ STAGE 0: Deterministic Pre-Flight & Hard Rules (0ms)     │
-│ • Load .github/sieve.yml from base branch (main)         │
+│ • Load .github/sieve.yml from default branch (main)         │
 │ • Check path rules (.github/workflows/*, lockfiles)      │
 │ • Check diff size thresholds & trusted author allowlists │
 └──────┬───────────────────────────────────────────────────┘
@@ -46,7 +46,7 @@ GitHub Webhook (issues / pull_request_target)
 │ COMMENT BOT: plain-English summary (~0.8 Neurons/call)   │
 │ • Cheap Workers AI model (granite-4.0-h-micro), OpenAI-  │
 │   compatible endpoint, reuses the Stage 2 client class   │
-│ • Runs on every decision, not just escalations           │
+│ • Optional issue summaries; deterministic PR status           │
 └──────┬───────────────────────────────────────────────────┘
        │
        ▼
@@ -105,44 +105,20 @@ Stage 2 is triggered **only** when one of the following conditions is met:
 
 When triggered, Sieve invokes an OpenAI-compatible chat completions endpoint (supporting OpenAI, Anthropic via OpenRouter/proxy, or Cloudflare Workers AI LLMs) with a structured system prompt pre-seeded with the Stage 1 findings.
 
-### Comment Bot: a CodeRabbit-style summary, for near-zero added cost
-A successful Stage 1-only decision used to apply a bare label with no explanation. The comment
-bot step closes that gap on **every** triage (not just Stage 2 escalations) without adding a
-second expensive LLM call: it reuses the same `OpenAiCompatProvider` class Stage 2 uses, pointed
-instead at Workers AI's OpenAI-compatible endpoint (`.../ai/v1/chat/completions`, same Bearer
-token as Clef) and a very cheap model (`@cf/ibm-granite/granite-4.0-h-micro`, ≈0.8 Neurons per
-call — well inside Workers AI's 10,000 Neurons/day free tier). It turns the raw Stage 1/2 output
-into 2-3 plain-English sentences (`Decision.botSummary`), with a deterministic templated fallback
-if the call fails or returns empty content, so a flaky or unconfigured bot step never breaks the
-core triage pipeline.
+### Comment presentation (R1)
 
-The comment itself follows CodeRabbit's actual mechanics (confirmed against CodeRabbit's own
-docs, not assumed): one comment per PR/issue, edited in place rather than streamed token-by-token
-(GitHub comments can't stream). A write-permitted job posts a fixed placeholder string
-("🔍 Sieve is triaging this...") the moment the event fires; once Stage 0-2 finish, the same
-idempotent comment-marker logic (`<!-- sieve-triage -->`) that already powered Sieve's comments
-edits that placeholder into the bot summary plus a collapsible `<details><summary>Decision
-details</summary>` block (classification, labels, confidence table) — two states, not real
-streaming, matching CodeRabbit's own UX under the hood.
+PR summaries are deterministic to avoid conflating risk classification confidence and Noul estimated yes probability. The artifact includes explicit review status: triage-only, triage disabled, optional diff analysis completed, or analysis failed. Even a completed optional diff analysis is not a full codebase review. Binary certainty is `max(p, 1-p)`; raw `p` still determines flags. The issue-only optional comment bot retains its original inexpensive provider with fallback. Reports show the reviewed PR head, and write operations only use the trusted event's target.
 
----
+## 2. Security model & untrusted input handling (R1)
 
-## 2. Security Model & Untrusted Input Handling
+The first release used separate `pull_request` and `workflow_run` workflows. R1 replaces the cross-run report handoff with separately permissioned jobs in the same workflow event/run/attempt so the report job can independently bind the artifact to that event. This supports owner-controlled same-repository PRs only, plus ordinary issue events; forks are unsupported and skipped. A same-repository write collaborator is trusted to change workflow files; do not extend this design to less trusted actors or run untrusted PR code with credentials. See [GitHub secure use guidance](https://docs.github.com/en/actions/reference/security/secure-use).
 
-As of **2026-12-02**, GitHub blocks `pull_request_target` by default on public repositories unless a maintainer explicitly configures an Actions event policy to allow it. Since Sieve is meant to be a zero-setup, drop-in Action for exactly the audience most affected (public-repo OSS maintainers), it does **not** rely on `pull_request_target`. Instead it uses the standard safe **two-workflow split**, which needs no policy opt-in and keeps privileged and untrusted code fully separated:
+- **Triage:** runs the trusted main checkout in the self-dogfood repo, API reads only. Uses the configured model key; an optional System Two request is bounded, advisory and explicitly reports incomplete on failure. Issue and PR scope comes from event metadata.
+- **Artifact:** versioned strict JSON, limited size, includes repo identity, same workflow run id/attempt, trusted issue/PR number and PR base/head SHA. Older unbound artifacts and `workflow_run` report events are rejected.
+- **Reporter:** same-run job with limited GitHub write permissions, no provider keys. Derives the target independently, validates artifact identity, current open/non-draft state and exact base/head, configured labels, and bot comment ownership before applying a report. A current-head check is not atomic with the subsequent API write, so the exact snapshot is also displayed. No auto-approve, auto-merge, code execution or arbitrary model-produced actions.
+- **Placeholder:** only trusted event number, no model content; never edits a foreign marker. **CI:** separate model-free test/typecheck/build on hosted ephemeral no-secret, read-only runner. This is the only job that builds PR code, not a reviewer with secrets or write privileges.
 
-* **Workflow A — `sieve-triage.yml` (trigger: `pull_request`, no secrets):** Runs with the default read-only, no-secrets token. Never checks out fork code — all diff and file metadata is retrieved read-only via the GitHub REST API (`octokit.rest.pulls.get` / `listFiles`). Runs Stage 0, Stage 1, and (if escalated) Stage 2, then writes its decision — labels, comment body, confidence scores, and the **PR number** — to a JSON file uploaded via `actions/upload-artifact`.
-* **Workflow B — `sieve-report.yml` (trigger: `workflow_run`, triggered on Workflow A's completion):** Runs in the base repository's trusted context with a write token. Downloads Workflow A's artifact via `actions/download-artifact` and treats its contents strictly as **data, never code** — the PR number is validated as an integer before use, and nothing from the artifact is executed, evaluated, or passed to a shell. It then applies labels and posts/updates the comment using `github-token`.
-* **`placeholder` job (same `sieve-triage.yml` file, same triggers as Workflow A):** The one job that's given write permission (`issues: write`, `pull-requests: write`) directly on the untrusted `pull_request`/`issues` trigger, rather than going through the `workflow_run` handoff. This is safe specifically because it never reads diff content, PR title/body text, or anything else attacker-influenced — it only reads the numeric issue/PR number GitHub itself attaches to the event, and posts one fixed string. It exists purely so a "triaging..." comment appears immediately, ahead of Workflow B's eventual edit-in-place reveal.
-
-Issue triage has no fork-trust boundary to cross and keeps using a single workflow on the plain `issues` trigger.
-
-Additional isolation rules, unchanged by the above:
-
-1. **No Checkout of Untrusted Code:** Neither workflow executes `actions/checkout` on `github.event.pull_request.head.sha`.
-2. **Data-Only Delimiters:** Untrusted user text (issue bodies, PR descriptions, diff hunks) is wrapped in explicit XML boundary tags (`<untrusted_pr_diff>...</untrusted_pr_diff>`) when passed to Stage 1 or Stage 2 models.
-3. **No Auto-Merge Authority:** Sieve applies advisory labels and posts review comments; it never approves PRs or triggers merges.
-4. **Dry-Run Mode (`dry-run: true`):** Evaluates the full pipeline and writes the exact decisions, confidence scores, and token savings to `$GITHUB_STEP_SUMMARY` without mutating issues, PRs, or labels.
+All external source text remains untrusted data; wrapping content is not a guarantee of injection resistance. R2 will implement more precise coverage and immutable source context. Live same-repository Action migration and fork handling require further verification; see [R1 evidence](evidence/R1.md). For external installation follow [configuration](CONFIGURATION.md), not the deleted `sieve-report.yml` quickstart. A future fork architecture requires a separate security design and verification.
 
 ---
 
@@ -187,7 +163,7 @@ sieve/
 * **GitHub Actions Toolkit & Security:**
   * [GitHub Actions TypeScript Action Template](https://github.com/actions/typescript-action)
   * [GitHub Docs: Keeping your GitHub Actions and workflows secure (`pull_request_target`)](https://docs.github.com/en/actions/security-for-github-actions/security-guides/security-hardening-for-github-actions)
-  * [GitHub Changelog: `pull_request_target` blocked by default in public repos (2026-12-02)](https://blog.github.com/changelog/2026-12-02-github-actions-will-block-pull-request-target-by-default-in-affected-public-repo/) — the reason Sieve uses the `pull_request` + `workflow_run` split instead.
+  * [GitHub Changelog: `pull_request_target` blocked by default in public repos (2026-12-02)](https://blog.github.com/changelog/2026-12-02-github-actions-will-block-pull-request-target-by-default-in-affected-public-repo/) — background to the original workflow decision; R1 uses same-event reporting.
   * [GitHub Docs: Job Summaries (`$GITHUB_STEP_SUMMARY`)](https://docs.github.com/en/actions/writing-workflows/choosing-what-your-workflow-does/workflow-commands-for-github-actions#adding-a-job-summary)
 * **System One & System Two Model Docs:**
   * [Cloudflare Workers AI REST API Documentation](https://developers.cloudflare.com/api/resources/ai/methods/run/)

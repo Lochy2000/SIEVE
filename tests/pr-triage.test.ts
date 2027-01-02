@@ -150,3 +150,23 @@ describe("triagePullRequest", () => {
     expect(decision.labels).toContain("area: auth");
   });
 });
+
+describe("R1 explicit review status", () => {
+  const risk: Record<string, SystemOneAnswer> = { ...trivialAnswers, risk_level: { type:"choice",choice:"security",confidence:0.95,probabilities:{security:0.95} } };
+  it("reports warranted but unavailable analysis as triage only", async () => {
+    const decision = await triagePullRequest(baseCtx(), DEFAULT_CONFIG, fakeSystem1(risk));
+    expect(decision).toMatchObject({ reviewStatus:"triage_only",reviewReason:"not_configured",escalated:false });
+  });
+  it("reports a failed provider without pretending review passed", async () => {
+    const system2 = fakeSystem2(); vi.spyOn(system2,"complete").mockRejectedValue(new Error("untrusted provider detail"));
+    const decision = await triagePullRequest(baseCtx(), DEFAULT_CONFIG, fakeSystem1(risk),system2);
+    expect(decision).toMatchObject({reviewStatus:"analysis_failed",reviewReason:"provider_error",escalated:true});
+    expect(decision.commentBody).toBeUndefined();
+  });
+  it("reports an empty result as incomplete", async () => {
+    expect(await triagePullRequest(baseCtx(),DEFAULT_CONFIG,fakeSystem1(risk),fakeSystem2(" "))).toMatchObject({reviewStatus:"analysis_failed",reviewReason:"empty_response"});
+  });
+  it("reports successful narrow diff analysis", async () => {
+    expect(await triagePullRequest(baseCtx(),DEFAULT_CONFIG,fakeSystem1(risk),fakeSystem2("risk"))).toMatchObject({reviewStatus:"diff_analysis",escalated:true});
+  });
+});
