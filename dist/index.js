@@ -37748,7 +37748,10 @@ async function triagePullRequest(ctx, config, system1, system2) {
     if (match2) labels.push(match2.label);
   }
   const highRisk = riskLevel?.type === "choice" && config.pull_requests.escalate_risk_levels.includes(riskLevel.choice) && riskLevel.confidence >= config.thresholds.min_confidence;
-  const lowConfidence = Object.values(confidence).some((value) => value < config.thresholds.escalate_below_confidence);
+  const lowConfidence = Object.entries(confidence).some(([signal, value]) => {
+    const certainty = signal === "is_low_effort" || signal === "missing_tests" ? Math.max(value, 1 - value) : value;
+    return certainty < config.thresholds.escalate_below_confidence;
+  });
   if (system2 && config.escalation.enabled && !preflight.isOversized && (highRisk || lowConfidence || preflight.touchesSensitivePath)) {
     escalated = true;
     const review = await system2.complete({
