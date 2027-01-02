@@ -79,3 +79,12 @@ describe("parseSystemOneResponse", () => {
     expect(() => parseSystemOneResponse({ nonsense: true }, questions)).toThrow();
   });
 });
+
+describe("R1 probability boundaries", () => {
+  it("rejects out-of-range Noul probability", () => {
+    expect(() => parseSystemOneResponse({answers:{q:{type:"noul",noul:1.5}},usage:{}},{q:{type:"noul",instructions:"test"}})).toThrow();
+  });
+  it("rejects an unknown model choice", () => {
+    expect(() => parseSystemOneResponse({answers:{q:{type:"choice",choice:"arbitrary",confidence:.8,probabilities:{arbitrary:.8}}},usage:{}},{q:{type:"choice",instructions:"test",criteria:{known:"Known"}}})).toThrow(/Unknown choice/);
+  });
+});

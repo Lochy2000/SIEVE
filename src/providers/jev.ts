@@ -27,6 +27,7 @@ export class JevProvider implements SystemOneProvider {
   async evaluate(request: SystemOneRequest): Promise<SystemOneResult> {
     const response = await this.fetchImpl("https://api.typesafe.ai/v1/systemone", {
       method: "POST",
+      signal: AbortSignal.timeout(30_000),
       headers: {
         Authorization: `Bearer ${this.apiKey}`,
         "Content-Type": "application/json",
@@ -39,7 +40,7 @@ export class JevProvider implements SystemOneProvider {
     });
 
     if (!response.ok) {
-      throw new Error(`Jev request failed (${response.status}): ${await response.text()}`);
+      throw new Error(`Jev request failed (${response.status})`);
     }
 
     return parseSystemOneResponse(await response.json(), request.questions);

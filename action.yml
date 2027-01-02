@@ -8,7 +8,7 @@ inputs:
     required: true
     default: ${{ github.token }}
   mode:
-    description: "'triage' runs Stage 0-2 and produces a decision; 'report' applies a previously produced decision; 'placeholder' posts a fixed \"triaging...\" comment that the report step later edits in place."
+    description: "'triage' runs Stage 0-2 and produces a decision; 'report' validates and applies a versioned decision from the same workflow run; 'placeholder' posts a fixed \"triaging...\" comment that the report step later edits in place."
     required: false
     default: "triage"
   output-mode:
@@ -16,7 +16,7 @@ inputs:
     required: false
     default: "direct"
   decision-file:
-    description: "Path to the decision JSON file. Written in mode:triage + output-mode:artifact; read in mode:report."
+    description: "Path to the decision JSON file. Written in mode:triage + output-mode:artifact; read in mode:report in the same run."
     required: false
     default: "decision.json"
   config-path:
@@ -52,7 +52,7 @@ inputs:
     required: false
     default: "gpt-4o-mini"
   dry-run:
-    description: "If 'true', logs decisions to the job summary without mutating issues, PRs, or labels."
+    description: "If 'true' in direct or report mode, logs decisions without mutating GitHub; set on report job for artifact output."
     required: false
     default: "false"
 

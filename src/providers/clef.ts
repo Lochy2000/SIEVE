@@ -36,6 +36,7 @@ export class ClefProvider implements SystemOneProvider {
 
     const response = await this.fetchImpl(url, {
       method: "POST",
+      signal: AbortSignal.timeout(30_000),
       headers: {
         Authorization: `Bearer ${this.apiToken}`,
         "Content-Type": "application/json",
@@ -48,7 +49,7 @@ export class ClefProvider implements SystemOneProvider {
     });
 
     if (!response.ok) {
-      throw new Error(`Clef request failed (${response.status}): ${await response.text()}`);
+      throw new Error(`Clef request failed (${response.status})`);
     }
 
     // Workers AI wraps every model response in this envelope, confirmed against a live call
@@ -56,7 +57,7 @@ export class ClefProvider implements SystemOneProvider {
     // the shared response-parser.
     const payload = (await response.json()) as { result?: unknown; success?: boolean; errors?: unknown[] };
     if (payload.success === false || !payload.result) {
-      throw new Error(`Clef request reported failure: ${JSON.stringify(payload.errors ?? payload)}`);
+      throw new Error("Clef request reported failure");
     }
 
     return parseSystemOneResponse(payload.result, request.questions);

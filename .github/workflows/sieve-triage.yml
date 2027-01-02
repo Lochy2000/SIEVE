@@ -1,8 +1,5 @@
 name: Sieve Triage
 
-# Dogfooding: this repo tests Sieve on its own issues/PRs, so the action is referenced locally
-# ("uses: ./") instead of a published "owner/sieve@version" reference.
-
 on:
   issues:
     types: [opened, edited]
@@ -11,21 +8,25 @@ on:
 
 permissions:
   contents: read
+  issues: read
+  pull-requests: read
+
+# Same-event and same-run reporting preserves trusted target identity. Public fork
+# workflows do not have provider secrets and are intentionally unsupported for now.
+concurrency:
+  group: sieve-${{ github.event_name }}-${{ github.event.issue.number || github.event.pull_request.number }}
+  cancel-in-progress: true
 
 jobs:
   triage:
     runs-on: ubuntu-latest
-    if: github.event_name == 'issues' || github.event.pull_request.draft == false
+    if: github.event_name == 'issues' || (github.event.pull_request.draft == false && github.event.pull_request.head.repo.id == github.event.repository.id)
     steps:
-      # Pinned to main explicitly - NOT the default pull_request merge ref - so this job only
-      # ever runs Sieve's own trusted code, never whatever a PR branch changed dist/index.js to.
-      # This is the one checkout the two-workflow pattern allows: it must never be the PR head.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: main
-
+          persist-credentials: false
       - name: Run Sieve Triage Gate
-        id: sieve
         uses: ./
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
@@ -33,30 +34,54 @@ jobs:
           cloudflare-account-id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           output-mode: artifact
-
       - name: Upload decision artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: sieve-decision
+          name: sieve-decision-${{ github.run_attempt }}
           path: decision.json
+          if-no-files-found: error
+          retention-days: 1
 
-  # Fires alongside `triage` on the same trigger, but never reads diff/PR content - only the
-  # issue/PR number from the event payload - so it's safe to give it write permission directly,
-  # without routing through the workflow_run handoff the `triage` job above uses.
   placeholder:
     runs-on: ubuntu-latest
-    if: github.event_name == 'issues' || github.event.pull_request.draft == false
+    if: github.event_name == 'issues' || (github.event.pull_request.draft == false && github.event.pull_request.head.repo.id == github.event.repository.id)
     permissions:
       contents: read
       issues: write
       pull-requests: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: main
-
+          persist-credentials: false
       - name: Post "triaging" placeholder comment
         uses: ./
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           mode: placeholder
+
+  report:
+    needs: triage
+    runs-on: ubuntu-latest
+    if: github.event_name == 'issues' || (github.event.pull_request.draft == false && github.event.pull_request.head.repo.id == github.event.repository.id)
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Download this run's decision artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: sieve-decision-${{ github.run_attempt }}
+          path: decision-artifact
+      - name: Apply Sieve decision
+        uses: ./
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          mode: report
+          decision-file: decision-artifact/decision.json
+          dry-run: 'false'

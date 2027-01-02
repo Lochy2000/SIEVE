@@ -4,112 +4,13 @@ This document defines the workflow setup, required secrets, and `.github/sieve.y
 
 ---
 
-## 1. Quickstart Workflows
+## 1. Quickstart and migration (R1)
 
-GitHub blocks `pull_request_target` by default on public repos as of 2026-12-02 unless a maintainer
-explicitly opts in via an Actions event policy. To stay truly drop-in (no policy changes required),
-Sieve splits PR triage across **two workflow files** using the standard safe `pull_request` +
-`workflow_run` + artifact-handoff pattern. Issue triage has no fork-trust boundary and runs in a
-single step within the first file.
+Sieve is still a triage Action, not a full codebase reviewer. Start with the reviewed R1 release/commit when available. External users should pin that Action SHA and use a single workflow with separately permissioned jobs. Example: the repository's [sieve-triage.yml](../.github/workflows/sieve-triage.yml) is the self-dogfooding version (`uses: ./` after trusted `main` checkout). For an installation in another repository, remove those local checkout steps and replace `uses: ./` with `uses: Lochy2000/SIEVE@<reviewed-commit-sha>`. Keep the same `triage`, `placeholder` and `report` jobs, with `report` depending on `triage`, and set the report job's `dry-run: 'true'` on the first install. Only enable live publishing after verifying the output. Do not copy the repository's self-dogfooding `main` checkout into an external integration.
 
-### `.github/workflows/sieve-triage.yml` (untrusted, no secrets, does the AI work)
+**Migration:** delete the obsolete `sieve-report.yml` `workflow_run` workflow rather than running it alongside this one. R1 no longer accepts unbound artifacts from older runs. The `decision.json` envelope contains version, repository id/name, issue or PR number, workflow run id/attempt, and PR base/head SHAs. The reporter derives the expected target from the same GitHub event, checks current state and snapshot, validates configured labels and the artifact shape, and edits only its own `github-actions[bot]` comments. Use the default Actions token for the reporter; other bot identities are not recognized for edit-in-place. The reporter publishes only advisory labels/comments, never approvals. Fork PRs and draft PRs are intentionally skipped until fork support is separately verified. Same-repository branches are trusted collaborator workflows; no PR code or install scripts should be executed in credentialed jobs. Existing Sieve CI runs independently with read-only permissions and no model secrets.
 
-```yaml
-name: Sieve Triage
-
-on:
-  issues:
-    types: [opened, edited]
-  pull_request:
-    types: [opened, synchronize, ready_for_review]
-
-permissions:
-  contents: read
-
-jobs:
-  triage:
-    runs-on: ubuntu-latest
-    if: github.event_name == 'issues' || github.event.pull_request.draft == false
-    steps:
-      - name: Run Sieve Triage Gate
-        id: sieve
-        uses: your-org/sieve@v0.1.0
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          system1-provider: cloudflare # 'cloudflare' or 'typesafe'
-          cloudflare-account-id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          # Optional: only required if Stage 2 escalation is enabled
-          llm-api-key: ${{ secrets.LLM_API_KEY }}
-          dry-run: "false"
-          # Writes decision.json (labels, comment body, confidence, PR number) instead of
-          # calling the GitHub write APIs directly, since this job has no write token.
-          output-mode: artifact
-      - name: Upload decision artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: sieve-decision
-          path: decision.json
-
-  # Fires on the same trigger as `triage` above, but only ever reads the numeric issue/PR
-  # number GitHub attaches to the event - never diff/title/body content - so it's safe to give
-  # it write permission directly instead of going through the workflow_run handoff.
-  placeholder:
-    runs-on: ubuntu-latest
-    if: github.event_name == 'issues' || github.event.pull_request.draft == false
-    permissions:
-      contents: read
-      issues: write
-      pull-requests: write
-    steps:
-      - name: Post "triaging" placeholder comment
-        uses: your-org/sieve@v0.1.0
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          mode: placeholder
-```
-
-This placeholder job posts a fixed "🔍 Sieve is triaging this..." comment immediately, tagged with
-the same `<!-- sieve-triage -->` marker `sieve-report.yml` looks for — so the report job below
-edits that comment in place with the real summary instead of posting a second one (CodeRabbit-style:
-one comment, revealed in two states, not streamed).
-
-### `.github/workflows/sieve-report.yml` (trusted, has write token, applies decisions)
-
-```yaml
-name: Sieve Report
-
-on:
-  workflow_run:
-    workflows: ["Sieve Triage"]
-    types: [completed]
-
-permissions:
-  issues: write
-  pull-requests: write
-
-jobs:
-  report:
-    runs-on: ubuntu-latest
-    if: github.event.workflow_run.conclusion == 'success'
-    steps:
-      - name: Download decision artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: sieve-decision
-          run-id: ${{ github.event.workflow_run.id }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Apply Sieve decision
-        uses: your-org/sieve@v0.1.0
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          mode: report
-          decision-file: decision.json
-```
-
-`decision.json` is treated as **data only**: the report job validates the PR/issue number it
-contains is an integer before calling any GitHub API with it, and never executes or evaluates its
-contents.
+The triage job needs `contents: read`, a provider key for the selected System One backend, and optionally an explicitly configured Stage Two key/model if deeper analysis is desired. The current dogfooding workflow has no Stage Two key; it truthfully reports triage-only status. Do not add a key or enable paid calls until the owner has reviewed the provider and spend. Issues may use the configurable comment bot; PR summaries are deterministic.
 
 ---
 
@@ -117,9 +18,9 @@ contents.
 
 | Input | Required | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `github-token` | Yes | `${{ github.token }}` | In `sieve-triage.yml`, only needs `contents: read` (read-only metadata/diff fetch). In `sieve-report.yml`, needs `issues: write` and `pull-requests: write` to apply labels/comments. |
+| `github-token` | Yes | `${{ github.token }}` | Triage job uses `contents: read`, `issues: read` and `pull-requests: read`; same-run report/placeholder jobs need `contents: read`, `issues: write` and `pull-requests: write`. |
 | `mode` | No | `triage` | `triage` runs Stage 0–2 and writes a decision; `report` reads a decision artifact and applies it; `placeholder` posts a fixed "triaging..." comment that `report` later edits in place. Matches the workflow split described in §1. |
-| `output-mode` | No | `direct` | `direct` applies labels/comments immediately (fine for the no-fork `issues` trigger); `artifact` writes `decision.json` instead, for handoff to `sieve-report.yml`. |
+| `output-mode` | No | `direct` | `direct` applies labels/comments immediately (fine for the no-fork `issues` trigger); `artifact` writes `decision.json` instead, for handoff to the same-run report job. |
 | `decision-file` | Conditional | `decision.json` | Path to the decision file; required when `mode: report`. |
 | `config-path` | No | `.github/sieve.yml` | Path to configuration file on the repository's default branch. |
 | `system1-provider` | No | `cloudflare` | System One backend (`cloudflare` for Clef, `typesafe` for Jev). Clef-flash is the recommended default — cheaper and far lower latency than Jev; see `ARCHITECTURE.md` §1. |
@@ -210,7 +111,7 @@ escalation:
   post_review_comment: true
   include_telemetry_footer: true
 
-# Comment bot: cheap plain-English summary posted on every triage, not just escalations.
+# Comment bot: optional cheap plain-English issue summary. PR summaries are deterministic.
 # Reuses the same cloudflare-account-id/cloudflare-api-token inputs as the Clef provider
 # (Workers AI's OpenAI-compatible endpoint, same Bearer token) - skipped automatically if
 # either is missing, e.g. when system1-provider is set to typesafe.
@@ -221,19 +122,9 @@ comment_bot:
 
 ---
 
-## 4. Comment Structure & Telemetry Footer Format
+## 4. Comment structure
 
-Every triage posts (or edits in place) exactly one comment, built in this order: the comment
-bot's 2-3 sentence plain-English summary → any Stage 2 deep-review text → a collapsible
-`<details><summary>Decision details</summary>` block (classification, labels, confidence table)
-→ the telemetry footer below, if enabled.
-
-When `include_telemetry_footer: true` is enabled, Sieve appends a single-line execution summary:
-
-```markdown
----
-<sub>Triaged by **Sieve** (`clef-flash`) in 124ms · Confidence: `0.94` · Escalated to LLM: **No**</sub>
-```
+Each supported target receives one owned bot comment. PRs show deterministic classification, estimated yes likelihood for binary questions, certainty in the chosen binary outcome, and class confidence (not a numerical risk severity). The footer uses the lowest normalized certainty. A low estimated test-gap likelihood does not trigger a warning. A separate status says triage-only, disabled, optional diff analysis, or analysis failure; a diff analysis is never presented as a completed repository-aware review. Snapshot SHA is displayed when reporting a PR. The comment marker and bot author must both match before an edit. Issue triage retains its optional narrative summary and checklist. Untrusted model output is displayed as advisory text, not executed or treated as authority.
 
 ---
 

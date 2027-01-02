@@ -63,8 +63,8 @@ const EscalationConfigSchema = z
 
 const CommentBotConfigSchema = z
   .object({
-    // Cheap enough (~1 Neuron/call on the default model) to run on every triage, not just
-    // escalations - see docs/ROADMAP.md M8. Uses the same Cloudflare credentials as system1
+    // Cheap enough (~1 Neuron/call on the default model) to run on issue triage, not just
+    // escalations (PR summaries are deterministic) - see docs/ROADMAP.md M8. Uses the same Cloudflare credentials as system1
     // when system1-provider is "cloudflare"; falls back to a templated summary if unset/unreachable.
     enabled: z.boolean().default(true),
     model: z.string().default("@cf/ibm-granite/granite-4.0-h-micro"),

@@ -27,7 +27,7 @@ export async function summarizeDecision(decision: Decision, bot: SystemTwoProvid
       }),
     });
     const content = result.content.trim();
-    return content.length > 0 ? content : fallbackSummary(decision);
+    return content.length > 0 ? content.slice(0, 2000) : fallbackSummary(decision);
   } catch {
     return fallbackSummary(decision);
   }
